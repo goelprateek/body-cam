@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, ElementRef, OnDestroy, ViewChild, inject, signal } from '@angular/core';
+import { Component, ElementRef, OnDestroy, ViewChild, inject, signal, HostListener } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatIconModule } from '@angular/material/icon';
@@ -62,6 +62,15 @@ export class RecordingsPageComponent implements OnDestroy {
   @ViewChild('posterCanvas')
   private posterCanvas?: ElementRef<HTMLCanvasElement>;
 
+  @ViewChild('hoverPreviewPlayer')
+  private hoverPreviewPlayer?: ElementRef<HTMLVideoElement>;
+
+  @ViewChild('timelinePreviewPlayer')
+  private timelinePreviewPlayer?: ElementRef<HTMLVideoElement>;
+
+  @ViewChild('transcriptContentArea')
+  private transcriptContentArea?: ElementRef<HTMLDivElement>;
+
   readonly recordings = signal<RecordingResponse[]>([]);
   readonly recordingSessions = signal<RecordingSessionCard[]>([]);
   readonly investigationSearchQuery = signal('');
@@ -100,6 +109,31 @@ export class RecordingsPageComponent implements OnDestroy {
   readonly isDeletingSessionRecordings = signal(false);
   readonly archivePreviewErrors = signal<Record<string, boolean>>({});
 
+  readonly isVideoPaused = signal(true);
+  readonly videoCurrentTime = signal(0);
+  readonly videoDuration = signal(0);
+  readonly isVideoMuted = signal(false);
+  readonly videoPlaybackRate = signal(1.0);
+  readonly areControlsVisible = signal(false);
+  readonly isSegmentReplayEnabled = signal(false);
+  readonly isAutoReplayEnabled = signal(false);
+  readonly rippleAnimationState = signal<{ icon: string; trigger: boolean } | null>(null);
+  readonly videoVolume = signal(1.0);
+  readonly isVolumeSliderVisible = signal(false);
+  readonly isSeekHoverTooltipVisible = signal(false);
+  readonly seekHoverTooltipLeft = signal(0);
+  readonly seekHoverTooltipTime = signal('0:00');
+  readonly isTimelineHoverTooltipVisible = signal(false);
+  readonly timelineHoverTooltipLeft = signal(0);
+  readonly timelineHoverTooltipTime = signal('0:00');
+  readonly sliderDraggingSessionTime = signal(0);
+  readonly isSliderDragging = signal(false);
+  readonly showHotkeyHelp = signal(false);
+  private controlsTimeoutHandle: any = null;
+  private lastHoverPreviewUrl: string | null = null;
+  private lastTimelinePreviewUrl: string | null = null;
+  private lastSeekTimestamp = 0;
+
   readonly nextCursor = signal<string | null>(null);
   readonly pageSize = signal(50);
   readonly totalRecordings = signal(0);
@@ -133,6 +167,10 @@ export class RecordingsPageComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.cleanupPlayer(this.timelinePlayer?.nativeElement);
+    this.cleanupPlayer(this.timelinePreloadPlayer?.nativeElement);
+    this.cleanupPlayer(this.hoverPreviewPlayer?.nativeElement);
+    this.cleanupPlayer(this.timelinePreviewPlayer?.nativeElement);
     this.clearExportPolling();
     this.clearTranscriptPolling();
     this.clearTranscriptSeekHighlight();
@@ -845,15 +883,36 @@ export class RecordingsPageComponent implements OnDestroy {
     await this.activateTimelineSegment(index, false);
   }
 
+  onMobileSegmentSelect(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const index = parseInt(select.value, 10);
+    if (!isNaN(index)) {
+      void this.selectTimelineSegment(index);
+    }
+  }
+
   handlePlaybackEnded(): void {
+    const player = this.timelinePlayer?.nativeElement;
     const timeline = this.selectedTimeline();
     if (!timeline) {
+      return;
+    }
+
+    if (this.isSegmentReplayEnabled() && player) {
+      player.currentTime = 0;
+      void player.play().catch(() => undefined);
+      this.handleVideoTimeUpdate();
       return;
     }
 
     const nextIndex = this.selectedTimelineSegmentIndex() + 1;
     if (nextIndex < timeline.segments.length) {
       void this.activateTimelineSegment(nextIndex, true);
+      return;
+    }
+
+    if (this.isAutoReplayEnabled()) {
+      void this.activateTimelineSegment(0, true);
       return;
     }
 
@@ -869,6 +928,10 @@ export class RecordingsPageComponent implements OnDestroy {
     if (!player) {
       return;
     }
+
+    this.videoDuration.set(player.duration);
+    this.isVideoMuted.set(player.muted);
+    player.playbackRate = this.videoPlaybackRate();
 
     if (this.pendingSeekSecondsWithinSegment != null) {
       player.currentTime = Math.max(0, this.pendingSeekSecondsWithinSegment);
@@ -887,6 +950,9 @@ export class RecordingsPageComponent implements OnDestroy {
 
   handleVideoTimeUpdate(): void {
     const player = this.timelinePlayer?.nativeElement;
+    if (player) {
+      this.videoCurrentTime.set(player.currentTime);
+    }
     const activeSegment = this.activeTimelineSegment();
     const transcript = this.selectedSessionTranscript();
     if (!player || !activeSegment || !transcript?.segments.length) {
@@ -900,8 +966,421 @@ export class RecordingsPageComponent implements OnDestroy {
     const currentSessionSecond = segmentSessionStartSeconds + player.currentTime;
     const activeTranscriptSegment = this.findActiveTranscriptSegment(transcript.segments, currentSessionSecond);
 
-    this.activeTranscriptSegmentId.set(activeTranscriptSegment?.id ?? null);
-    this.activePlaybackSubtitleText.set(this.sanitizePlaybackSubtitle(activeTranscriptSegment?.text ?? null));
+    const previousActiveId = this.activeTranscriptSegmentId();
+    const newActiveId = activeTranscriptSegment?.id ?? null;
+
+    if (previousActiveId !== newActiveId) {
+      this.activeTranscriptSegmentId.set(newActiveId);
+      this.activePlaybackSubtitleText.set(this.sanitizePlaybackSubtitle(activeTranscriptSegment?.text ?? null));
+      if (newActiveId) {
+        this.scrollToActiveTranscriptSegment(newActiveId);
+      }
+    }
+  }
+
+  onVideoPlay(): void {
+    this.isVideoPaused.set(false);
+  }
+
+  onVideoPause(): void {
+    this.isVideoPaused.set(true);
+  }
+
+  onVideoVolumeChange(): void {
+    const player = this.timelinePlayer?.nativeElement;
+    if (player) {
+      this.isVideoMuted.set(player.muted || player.volume === 0);
+    }
+  }
+
+  togglePlayPause(): void {
+    const player = this.timelinePlayer?.nativeElement;
+    if (!player) return;
+    if (player.paused) {
+      void player.play().catch(() => undefined);
+      this.triggerRippleAnimation('play_arrow');
+    } else {
+      player.pause();
+      this.triggerRippleAnimation('pause');
+    }
+  }
+
+  toggleMute(): void {
+    const player = this.timelinePlayer?.nativeElement;
+    if (!player) return;
+    player.muted = !player.muted;
+    this.triggerRippleAnimation(player.muted ? 'volume_off' : 'volume_up');
+  }
+
+  cyclePlaybackRate(): void {
+    const player = this.timelinePlayer?.nativeElement;
+    if (!player) return;
+
+    const rates = [0.5, 1.0, 1.25, 1.5, 2.0];
+    const currentRate = player.playbackRate;
+    const currentIndex = rates.indexOf(currentRate);
+    const nextIndex = (currentIndex + 1) % rates.length;
+    const nextRate = rates[nextIndex];
+
+    player.playbackRate = nextRate;
+    this.videoPlaybackRate.set(nextRate);
+  }
+
+  toggleFullscreen(): void {
+    const player = this.timelinePlayer?.nativeElement;
+    if (!player) return;
+
+    const container = player.parentElement;
+    if (!container) return;
+
+    if (!document.fullscreenElement) {
+      void container.requestFullscreen().catch(() => undefined);
+    } else {
+      void document.exitFullscreen().catch(() => undefined);
+    }
+  }
+
+  sessionDurationSeconds(): number {
+    const timeline = this.selectedTimeline();
+    if (!timeline) return 0;
+    if (timeline.totalDurationMs != null) {
+      return timeline.totalDurationMs / 1000;
+    }
+    return timeline.segments.reduce((acc, seg) => acc + (seg.durationSeconds ?? 0), 0);
+  }
+
+  sessionCurrentTimeSeconds(): number {
+    const activeSegment = this.activeTimelineSegment();
+    if (!activeSegment) return 0;
+    const offset = this.segmentSessionStartSeconds(activeSegment);
+    const player = this.timelinePlayer?.nativeElement;
+    return offset + (player ? player.currentTime : 0);
+  }
+
+  displayCurrentTimeSeconds(): number {
+    return this.isSliderDragging() ? this.sliderDraggingSessionTime() : this.sessionCurrentTimeSeconds();
+  }
+
+  onSeekSliderInput(event: Event): void {
+    const slider = event.target as HTMLInputElement;
+    const val = Number.parseFloat(slider.value);
+    this.sliderDraggingSessionTime.set(val);
+    this.isSliderDragging.set(true);
+  }
+
+  onSeekSliderChange(event: Event): void {
+    const slider = event.target as HTMLInputElement;
+    const val = Number.parseFloat(slider.value);
+    this.isSliderDragging.set(false);
+
+    const target = this.findTimelineSegmentForSessionSecond(val);
+    if (target) {
+      if (target.index !== this.selectedTimelineSegmentIndex()) {
+        this.pendingSeekSecondsWithinSegment = target.segmentSeekSeconds;
+        void this.activateTimelineSegment(target.index, !this.isVideoPaused());
+      } else {
+        const player = this.timelinePlayer?.nativeElement;
+        if (player) {
+          player.currentTime = target.segmentSeekSeconds;
+          this.handleVideoTimeUpdate();
+        }
+      }
+    }
+  }
+
+  seekProgressPercent(): number {
+    const dur = this.sessionDurationSeconds();
+    if (!dur) return 0;
+    const current = this.isSliderDragging() ? this.sliderDraggingSessionTime() : this.sessionCurrentTimeSeconds();
+    return (current / dur) * 100;
+  }
+
+  formatTime(seconds: number): string {
+    if (isNaN(seconds) || seconds === Infinity || seconds < 0) return '0:00';
+    const m = Math.floor(seconds / 60);
+    const s = Math.floor(seconds % 60);
+    return `${m}:${s < 10 ? '0' : ''}${s}`;
+  }
+
+  onPlayerMouseEnter(): void {
+    this.areControlsVisible.set(true);
+    this.resetControlsTimeout();
+  }
+
+  onPlayerMouseLeave(): void {
+    this.areControlsVisible.set(false);
+  }
+
+  onPlayerMouseMove(): void {
+    this.areControlsVisible.set(true);
+    this.resetControlsTimeout();
+  }
+
+  private resetControlsTimeout(): void {
+    if (this.controlsTimeoutHandle) {
+      clearTimeout(this.controlsTimeoutHandle);
+    }
+    this.controlsTimeoutHandle = setTimeout(() => {
+      if (!this.isVideoPaused()) {
+        this.areControlsVisible.set(false);
+      }
+    }, 2500);
+  }
+
+  toggleSegmentReplay(): void {
+    this.isSegmentReplayEnabled.set(!this.isSegmentReplayEnabled());
+    if (this.isSegmentReplayEnabled()) {
+      this.isAutoReplayEnabled.set(false);
+    }
+  }
+
+  toggleAutoReplay(): void {
+    this.isAutoReplayEnabled.set(!this.isAutoReplayEnabled());
+    if (this.isAutoReplayEnabled()) {
+      this.isSegmentReplayEnabled.set(false);
+    }
+  }
+
+  triggerRippleAnimation(icon: string): void {
+    this.rippleAnimationState.set({ icon, trigger: true });
+    setTimeout(() => {
+      this.rippleAnimationState.set(null);
+    }, 600);
+  }
+
+  @HostListener('window:keydown', ['$event'])
+  handleKeyboardEvent(event: KeyboardEvent): void {
+    const activeEl = document.activeElement;
+    if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+      return;
+    }
+
+    const player = this.timelinePlayer?.nativeElement;
+    if (!player || !this.selectedPlaybackUrl()) {
+      return;
+    }
+
+    switch (event.code) {
+      case 'Space':
+        event.preventDefault();
+        this.togglePlayPause();
+        break;
+      case 'ArrowLeft': {
+        event.preventDefault();
+        const targetSessionSecond = this.sessionCurrentTimeSeconds() - 5;
+        const target = this.findTimelineSegmentForSessionSecond(targetSessionSecond);
+        if (target) {
+          if (target.index !== this.selectedTimelineSegmentIndex()) {
+            this.pendingSeekSecondsWithinSegment = target.segmentSeekSeconds;
+            void this.activateTimelineSegment(target.index, !this.isVideoPaused());
+          } else {
+            player.currentTime = target.segmentSeekSeconds;
+            this.handleVideoTimeUpdate();
+          }
+        }
+        break;
+      }
+      case 'ArrowRight': {
+        event.preventDefault();
+        const targetSessionSecond = this.sessionCurrentTimeSeconds() + 5;
+        const target = this.findTimelineSegmentForSessionSecond(targetSessionSecond);
+        if (target) {
+          if (target.index !== this.selectedTimelineSegmentIndex()) {
+            this.pendingSeekSecondsWithinSegment = target.segmentSeekSeconds;
+            void this.activateTimelineSegment(target.index, !this.isVideoPaused());
+          } else {
+            player.currentTime = target.segmentSeekSeconds;
+            this.handleVideoTimeUpdate();
+          }
+        }
+        break;
+      }
+      case 'KeyM':
+        event.preventDefault();
+        this.toggleMute();
+        break;
+      case 'Slash':
+      case 'Key/':
+        if (event.key === '?') {
+          event.preventDefault();
+          this.toggleHotkeyHelp();
+        }
+        break;
+    }
+  }
+
+  onVolumeMouseEnter(): void {
+    this.isVolumeSliderVisible.set(true);
+  }
+
+  onVolumeMouseLeave(): void {
+    this.isVolumeSliderVisible.set(false);
+  }
+
+  onVolumeSliderInput(event: Event): void {
+    const player = this.timelinePlayer?.nativeElement;
+    const slider = event.target as HTMLInputElement;
+    const val = Number.parseFloat(slider.value);
+    this.videoVolume.set(val);
+    if (player) {
+      player.volume = val;
+      player.muted = val === 0;
+      this.isVideoMuted.set(val === 0);
+    }
+  }
+
+  stepFrame(seconds: number): void {
+    const player = this.timelinePlayer?.nativeElement;
+    if (!player) return;
+
+    if (!player.paused) {
+      player.pause();
+    }
+
+    const targetSessionSecond = this.sessionCurrentTimeSeconds() + seconds;
+    const target = this.findTimelineSegmentForSessionSecond(targetSessionSecond);
+    if (target) {
+      if (target.index !== this.selectedTimelineSegmentIndex()) {
+        this.pendingSeekSecondsWithinSegment = target.segmentSeekSeconds;
+        void this.activateTimelineSegment(target.index, false);
+      } else {
+        player.currentTime = target.segmentSeekSeconds;
+        this.handleVideoTimeUpdate();
+      }
+    }
+    this.triggerRippleAnimation(seconds > 0 ? 'skip_next' : 'skip_previous');
+  }
+
+  onSeekMouseMove(event: MouseEvent): void {
+    const slider = event.currentTarget as HTMLElement;
+    const duration = this.sessionDurationSeconds();
+    if (!slider || !duration) return;
+
+    const rect = slider.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const percent = Math.max(0, Math.min(1, x / rect.width));
+    const hoverTime = percent * duration;
+
+    this.seekHoverTooltipLeft.set(x);
+    this.seekHoverTooltipTime.set(this.formatTime(hoverTime));
+    this.isSeekHoverTooltipVisible.set(true);
+
+    const target = this.findTimelineSegmentForSessionSecond(hoverTime);
+    if (target) {
+      const segment = this.selectedTimeline()?.segments[target.index];
+      if (segment && segment.playbackUrl) {
+        const previewPlayer = this.hoverPreviewPlayer?.nativeElement;
+        if (previewPlayer) {
+          if (this.lastHoverPreviewUrl !== segment.playbackUrl) {
+            this.lastHoverPreviewUrl = segment.playbackUrl;
+            previewPlayer.src = segment.playbackUrl;
+            previewPlayer.load();
+          }
+          const now = Date.now();
+          if (now - this.lastSeekTimestamp > 60) {
+            previewPlayer.currentTime = target.segmentSeekSeconds;
+            this.lastSeekTimestamp = now;
+          }
+        }
+      }
+    }
+  }
+
+  onSeekMouseLeave(): void {
+    this.isSeekHoverTooltipVisible.set(false);
+  }
+
+  onTimelineMouseMove(event: MouseEvent): void {
+    const track = event.currentTarget as HTMLElement;
+    const duration = this.sessionDurationSeconds();
+    if (!track || !duration) return;
+
+    const rect = track.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const percent = Math.max(0, Math.min(1, x / rect.width));
+    const hoverTime = percent * duration;
+
+    this.timelineHoverTooltipLeft.set(x);
+    this.timelineHoverTooltipTime.set(this.formatTime(hoverTime));
+    this.isTimelineHoverTooltipVisible.set(true);
+
+    const target = this.findTimelineSegmentForSessionSecond(hoverTime);
+    if (target) {
+      const segment = this.selectedTimeline()?.segments[target.index];
+      if (segment && segment.playbackUrl) {
+        const previewPlayer = this.timelinePreviewPlayer?.nativeElement;
+        if (previewPlayer) {
+          if (this.lastTimelinePreviewUrl !== segment.playbackUrl) {
+            this.lastTimelinePreviewUrl = segment.playbackUrl;
+            previewPlayer.src = segment.playbackUrl;
+            previewPlayer.load();
+          }
+          const now = Date.now();
+          if (now - this.lastSeekTimestamp > 60) {
+            previewPlayer.currentTime = target.segmentSeekSeconds;
+            this.lastSeekTimestamp = now;
+          }
+        }
+      }
+    }
+  }
+
+  onTimelineMouseLeave(): void {
+    this.isTimelineHoverTooltipVisible.set(false);
+  }
+
+  toggleHotkeyHelp(): void {
+    this.showHotkeyHelp.set(!this.showHotkeyHelp());
+  }
+
+  segmentLeftPercent(segment: SessionRecordingTimelineSegmentResponse): number {
+    const dur = this.sessionDurationSeconds();
+    if (!dur) return 0;
+    return (this.segmentSessionStartSeconds(segment) / dur) * 100;
+  }
+
+  segmentWidthPercent(segment: SessionRecordingTimelineSegmentResponse): number {
+    const dur = this.sessionDurationSeconds();
+    if (!dur) return 0;
+    return ((segment.durationSeconds ?? 0) / dur) * 100;
+  }
+
+  gapLeftPercent(gap: SessionRecordingTimelineGapResponse): number {
+    const dur = this.sessionDurationSeconds();
+    if (!dur || gap.startMs == null) return 0;
+    return ((gap.startMs / 1000) / dur) * 100;
+  }
+
+  gapWidthPercent(gap: SessionRecordingTimelineGapResponse): number {
+    const dur = this.sessionDurationSeconds();
+    if (!dur || gap.startMs == null || gap.endMs == null) return 0;
+    const gapDur = (gap.endMs - gap.startMs) / 1000;
+    return (gapDur / dur) * 100;
+  }
+
+  onTimelineTrackClick(event: MouseEvent): void {
+    const track = event.currentTarget as HTMLElement;
+    const duration = this.sessionDurationSeconds();
+    if (!track || !duration) return;
+
+    const rect = track.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const percent = Math.max(0, Math.min(1, x / rect.width));
+    const targetTime = percent * duration;
+
+    const target = this.findTimelineSegmentForSessionSecond(targetTime);
+    if (target) {
+      if (target.index !== this.selectedTimelineSegmentIndex()) {
+        this.pendingSeekSecondsWithinSegment = target.segmentSeekSeconds;
+        void this.activateTimelineSegment(target.index, !this.isVideoPaused());
+      } else {
+        const player = this.timelinePlayer?.nativeElement;
+        if (player) {
+          player.currentTime = target.segmentSeekSeconds;
+          this.handleVideoTimeUpdate();
+        }
+      }
+    }
   }
 
   async generateTranscript(): Promise<void> {
@@ -1327,6 +1806,23 @@ export class RecordingsPageComponent implements OnDestroy {
     }, 50); // slight delay to ensure Angular has rendered the active class
   }
 
+  private scrollToActiveTranscriptSegment(segmentId: string): void {
+    setTimeout(() => {
+      const container = this.transcriptContentArea?.nativeElement;
+      if (!container) return;
+
+      const activeEl = container.querySelector('.transcript-segment-active') as HTMLElement;
+      if (activeEl) {
+        const containerHeight = container.clientHeight;
+        const elemTop = activeEl.offsetTop;
+        const elemHeight = activeEl.offsetHeight;
+
+        const scrollTop = elemTop - (containerHeight / 2) + (elemHeight / 2);
+        container.scrollTo({ top: Math.max(0, scrollTop), behavior: 'smooth' });
+      }
+    }, 50);
+  }
+
   private capturePosterFrame(): void {
     const video = this.timelinePlayer?.nativeElement;
     const canvas = this.posterCanvas?.nativeElement;
@@ -1364,6 +1860,9 @@ export class RecordingsPageComponent implements OnDestroy {
         player.currentTime = Math.max(0, target.segmentSeekSeconds);
         void player.play().catch(() => undefined);
         this.handleVideoTimeUpdate();
+        if (segment.id) {
+          this.scrollToActiveTranscriptSegment(segment.id);
+        }
       }
       return;
     }
@@ -1648,5 +2147,17 @@ export class RecordingsPageComponent implements OnDestroy {
       behavior: 'smooth',
       block: 'start'
     });
+  }
+
+  private cleanupPlayer(player?: HTMLVideoElement | null): void {
+    if (player) {
+      try {
+        player.pause();
+        player.removeAttribute('src');
+        player.load();
+      } catch (e) {
+        // ignore issues if element is detached
+      }
+    }
   }
 }

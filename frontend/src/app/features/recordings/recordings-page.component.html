@@ -285,20 +285,29 @@
           <mat-progress-bar mode="indeterminate" class="premium-progress"></mat-progress-bar>
         }
 
-        <div class="viewer-stage premium-stage">
+        <div
+          class="viewer-stage premium-stage"
+          (mouseenter)="onPlayerMouseEnter()"
+          (mouseleave)="onPlayerMouseLeave()"
+          (mousemove)="onPlayerMouseMove()"
+          (dblclick)="toggleFullscreen()"
+        >
           @if (selectedPlaybackUrl()) {
             <canvas #posterCanvas class="video-poster-canvas" [style.display]="showPoster() ? 'block' : 'none'"></canvas>
             <video
               #timelinePlayer
               class="replay-video"
               [src]="selectedPlaybackUrl() || ''"
-              controls
               preload="metadata"
               (ended)="handlePlaybackEnded()"
               (loadedmetadata)="handleVideoMetadataLoaded()"
               (canplay)="handleVideoCanPlay()"
               (timeupdate)="handleVideoTimeUpdate()"
-              style="width: 100%; display: block;"
+              (play)="onVideoPlay()"
+              (pause)="onVideoPause()"
+              (volumechange)="onVideoVolumeChange()"
+              (click)="togglePlayPause()"
+              style="width: 100%; display: block; cursor: pointer;"
             ></video>
             @if (activePlaybackSubtitleText() && !showPoster()) {
               <div class="video-subtitle-overlay" aria-live="polite">
@@ -316,6 +325,146 @@
                 tabindex="-1"
               ></video>
             }
+
+            <!-- Ripple Toggle Animation Overlay -->
+            @if (rippleAnimationState(); as ripple) {
+              <div class="video-ripple-overlay" [class.ripple-active]="ripple.trigger">
+                <div class="ripple-icon-wrapper">
+                  <mat-icon>{{ ripple.icon }}</mat-icon>
+                </div>
+              </div>
+            }
+
+            <!-- Hotkey Help Overlay -->
+            @if (showHotkeyHelp()) {
+              <div class="hotkey-help-overlay">
+                <div class="hotkey-help-header">
+                  <h3>Keyboard Shortcuts</h3>
+                  <button type="button" class="close-help-btn" (click)="toggleHotkeyHelp()">
+                    <mat-icon>close</mat-icon>
+                  </button>
+                </div>
+                <div class="hotkey-help-grid">
+                  <div class="hotkey-item"><kbd>Space</kbd> <span>Play / Pause</span></div>
+                  <div class="hotkey-item"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> <span>Seek 5s back / forward</span></div>
+                  <div class="hotkey-item"><kbd>M</kbd> <span>Mute / Unmute</span></div>
+                  <div class="hotkey-item"><kbd>Double Click</kbd> <span>Fullscreen</span></div>
+                  <div class="hotkey-item"><kbd>?</kbd> <span>Toggle help menu</span></div>
+                </div>
+              </div>
+            }
+
+            <!-- Custom Premium Controls Overlay -->
+            <div class="custom-video-controls" [class.controls-visible]="areControlsVisible() || isVideoPaused()">
+              <div
+                class="controls-seek-bar-container"
+                (mousemove)="onSeekMouseMove($event)"
+                (mouseleave)="onSeekMouseLeave()"
+              >
+                <input
+                  type="range"
+                  class="controls-seek-slider"
+                  [max]="sessionDurationSeconds() || 0"
+                  [value]="sessionCurrentTimeSeconds() || 0"
+                  (input)="onSeekSliderInput($event)"
+                  (change)="onSeekSliderChange($event)"
+                />
+                <div class="controls-seek-progress" [style.width.%]="seekProgressPercent()"></div>
+                
+                @if (isSeekHoverTooltipVisible()) {
+                  <div class="seek-hover-tooltip" [style.left.px]="seekHoverTooltipLeft()">
+                    <div class="hover-preview-frame">
+                      <video
+                        #hoverPreviewPlayer
+                        class="hover-preview-video"
+                        muted
+                        playsinline
+                        preload="auto"
+                      ></video>
+                    </div>
+                    <span class="hover-time-text">{{ seekHoverTooltipTime() }}</span>
+                  </div>
+                }
+              </div>
+
+              <div class="controls-row">
+                <div class="controls-group">
+                  <!-- Frame step backward -->
+                  <button type="button" class="control-btn" (click)="stepFrame(-0.1)" matTooltip="Step Back 0.1s">
+                    <mat-icon>chevron_left</mat-icon>
+                  </button>
+
+                  <button type="button" class="control-btn" (click)="togglePlayPause()" matTooltip="{{ isVideoPaused() ? 'Play' : 'Pause' }}">
+                    <mat-icon>{{ isVideoPaused() ? 'play_arrow' : 'pause' }}</mat-icon>
+                  </button>
+
+                  <!-- Frame step forward -->
+                  <button type="button" class="control-btn" (click)="stepFrame(0.1)" matTooltip="Step Forward 0.1s">
+                    <mat-icon>chevron_right</mat-icon>
+                  </button>
+
+                  <!-- Expandable Volume Control -->
+                  <div
+                    class="controls-volume-container"
+                    (mouseenter)="onVolumeMouseEnter()"
+                    (mouseleave)="onVolumeMouseLeave()"
+                  >
+                    <button type="button" class="control-btn" (click)="toggleMute()" matTooltip="{{ isVideoMuted() ? 'Unmute' : 'Mute' }}">
+                      <mat-icon>{{ isVideoMuted() ? 'volume_off' : (videoVolume() > 0.5 ? 'volume_up' : 'volume_down') }}</mat-icon>
+                    </button>
+                    <div class="controls-volume-slider-wrapper" [class.slider-expanded]="isVolumeSliderVisible()">
+                      <input
+                        type="range"
+                        class="controls-volume-slider"
+                        min="0"
+                        max="1"
+                        step="0.05"
+                        [value]="isVideoMuted() ? 0 : videoVolume()"
+                        (input)="onVolumeSliderInput($event)"
+                      />
+                    </div>
+                  </div>
+
+                  <span class="control-time">
+                    {{ formatTime(displayCurrentTimeSeconds()) }} / {{ formatTime(sessionDurationSeconds()) }}
+                  </span>
+                </div>
+
+                <div class="controls-group">
+                  <button
+                    type="button"
+                    class="control-btn"
+                    [class.control-btn-active]="isSegmentReplayEnabled()"
+                    (click)="toggleSegmentReplay()"
+                    matTooltip="Loop Active Segment"
+                  >
+                    <mat-icon [style.color]="isSegmentReplayEnabled() ? 'var(--brand)' : '#fff'">replay</mat-icon>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="control-btn"
+                    [class.control-btn-active]="isAutoReplayEnabled()"
+                    (click)="toggleAutoReplay()"
+                    matTooltip="Auto Replay Session"
+                  >
+                    <mat-icon [style.color]="isAutoReplayEnabled() ? 'var(--brand)' : '#fff'">sync</mat-icon>
+                  </button>
+
+                  <button type="button" class="control-btn speed-btn" (click)="cyclePlaybackRate()" matTooltip="Playback Speed">
+                    <span>{{ videoPlaybackRate() }}x</span>
+                  </button>
+
+                  <button type="button" class="control-btn" (click)="toggleHotkeyHelp()" matTooltip="Keyboard Shortcuts (?)">
+                    <mat-icon>{{ showHotkeyHelp() ? 'help' : 'help_outline' }}</mat-icon>
+                  </button>
+
+                  <button type="button" class="control-btn" (click)="toggleFullscreen()" matTooltip="Toggle Fullscreen">
+                    <mat-icon>fullscreen</mat-icon>
+                  </button>
+                </div>
+              </div>
+            </div>
           } @else {
             <div class="viewer-empty premium-empty-viewer">
               <div class="radar-scan" style="opacity: 0.2; background: conic-gradient(from 0deg at 50% 50%, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.05) 80%, rgba(255, 255, 255, 0.2) 100%);"></div>
@@ -325,7 +474,76 @@
           }
         </div>
 
+        <!-- New Visual Session Timeline Visualizer -->
         @if (selectedTimeline()?.segments?.length) {
+          <div
+            class="session-visual-timeline-track"
+            (click)="onTimelineTrackClick($event)"
+            (mousemove)="onTimelineMouseMove($event)"
+            (mouseleave)="onTimelineMouseLeave()"
+          >
+            <!-- Segments -->
+            @for (segment of selectedTimeline()?.segments || []; track segment.recordingId; let i = $index) {
+              <div
+                class="visual-timeline-segment"
+                [class.visual-timeline-segment-active]="i === selectedTimelineSegmentIndex()"
+                [style.left.%]="segmentLeftPercent(segment)"
+                [style.width.%]="segmentWidthPercent(segment)"
+              ></div>
+            }
+
+            <!-- Gaps -->
+            @for (gap of selectedTimeline()?.gaps || []; track gap.type + ':' + gap.startMs) {
+              <div
+                class="visual-timeline-gap"
+                [style.left.%]="gapLeftPercent(gap)"
+                [style.width.%]="gapWidthPercent(gap)"
+                [matTooltip]="gap.label || 'Timeline Gap'"
+              ></div>
+            }
+
+            <!-- Playhead indicator -->
+            <div
+              class="visual-timeline-playhead"
+              [style.left.%]="seekProgressPercent()"
+            ></div>
+
+            @if (isTimelineHoverTooltipVisible()) {
+              <div class="seek-hover-tooltip timeline-hover-tooltip" [style.left.px]="timelineHoverTooltipLeft()">
+                <div class="hover-preview-frame">
+                  <video
+                    #timelinePreviewPlayer
+                    class="hover-preview-video"
+                    muted
+                    playsinline
+                    preload="auto"
+                  ></video>
+                </div>
+                <span class="hover-time-text">{{ timelineHoverTooltipTime() }}</span>
+              </div>
+            }
+          </div>
+        }
+
+        @if (selectedTimeline()?.segments?.length) {
+          <!-- Mobile Dropdown Selector -->
+          <div class="timeline-segment-mobile-selector">
+            <label for="mobile-segment-select" class="sr-only">Select Segment</label>
+            <select
+              id="mobile-segment-select"
+              class="mobile-segment-select-input"
+              [value]="selectedTimelineSegmentIndex()"
+              (change)="onMobileSegmentSelect($event)"
+            >
+              @for (segment of selectedTimeline()?.segments || []; track segment.recordingId; let i = $index) {
+                <option [value]="i">
+                  Seg {{ i + 1 }} | {{ formatTimelineSegmentDuration(segment) }} {{ segmentWarning(segment) ? '(Gap/Warning)' : '' }}
+                </option>
+              }
+            </select>
+          </div>
+
+          <!-- Desktop Horizontal Strip -->
           <div class="timeline-segment-strip premium-scroll" #segmentStrip>
             @for (segment of selectedTimeline()?.segments || []; track segment.recordingId; let i = $index) {
               <button
@@ -408,7 +626,7 @@
         }
       </div>
 
-      <div class="transcript-content-area premium-scroll">
+      <div #transcriptContentArea class="transcript-content-area premium-scroll">
         @if (isTranscriptLoading()) {
           <mat-progress-bar mode="indeterminate" class="premium-progress"></mat-progress-bar>
         }
