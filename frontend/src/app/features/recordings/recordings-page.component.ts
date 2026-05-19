@@ -72,7 +72,6 @@ export class RecordingsPageComponent implements OnDestroy {
   readonly selectedTimelineSegmentIndex = signal(0);
   readonly selectedRecordingId = signal<string | null>(null);
   readonly selectedPlaybackUrl = signal<string | null>(null);
-  readonly selectedSubtitleUrl = signal<string | null>(null);
   readonly showPoster = signal(false);
   readonly preloadedPlaybackUrl = signal<string | null>(null);
   readonly selectedSessionTranscript = signal<SessionTranscriptResponse | null>(null);
@@ -80,6 +79,7 @@ export class RecordingsPageComponent implements OnDestroy {
   readonly transcriptEngineOptions = signal<TranscriptEngineOptionResponse[]>([]);
   readonly selectedTranscriptEngine = signal<string | null>(null);
   readonly activeTranscriptSegmentId = signal<string | null>(null);
+  readonly activePlaybackSubtitleText = signal<string | null>(null);
   readonly isTranscriptSeekHighlight = signal(false);
   readonly reviewClipNotice = signal<{ title: string; message: string } | null>(null);
   readonly transcriptSearchQuery = signal('');
@@ -110,7 +110,6 @@ export class RecordingsPageComponent implements OnDestroy {
   private pendingSeekSecondsWithinSegment: number | null = null;
   private preloadedSegmentIndex: number | null = null;
   private preloadedRecordingId: string | null = null;
-  private preloadedSubtitleUrl: string | null = null;
   private transcriptSeekHighlightHandle: ReturnType<typeof setTimeout> | null = null;
   private transcriptSearchRequestId = 0;
   private investigationSearchRequestId = 0;
@@ -119,6 +118,7 @@ export class RecordingsPageComponent implements OnDestroy {
   private transcriptPollToken = 0;
   private segmentPreloadToken = 0;
   private pendingInvestigationHit: RecordingInvestigationSearchHitResponse | null = null;
+  private lastActiveTranscriptSegmentIndex = -1;
 
   constructor() {
     void this.loadRecordings();
@@ -137,7 +137,6 @@ export class RecordingsPageComponent implements OnDestroy {
     this.clearTranscriptPolling();
     this.clearTranscriptSeekHighlight();
     this.clearSegmentPreload();
-    this.revokeSubtitleUrl();
   }
 
   selectedSession(): RecordingSessionCard | null {
@@ -732,7 +731,6 @@ export class RecordingsPageComponent implements OnDestroy {
         this.transcriptSearchRequestId++;
         this.clearExportPolling();
         this.clearTranscriptPolling();
-        this.revokeSubtitleUrl();
       }
     } catch (error) {
       this.showError(this.api.explainError(error));
@@ -819,7 +817,6 @@ export class RecordingsPageComponent implements OnDestroy {
         this.clearSegmentPreload();
         this.selectedPlaybackUrl.set(null);
         this.selectedRecordingId.set(null);
-        this.revokeSubtitleUrl();
         this.showError('');
         this.applyPendingInvestigationHitIfReady();
         return;
@@ -832,7 +829,6 @@ export class RecordingsPageComponent implements OnDestroy {
         this.selectedTimeline.set(null);
         this.selectedPlaybackUrl.set(null);
         this.selectedRecordingId.set(null);
-        this.revokeSubtitleUrl();
         const message = this.api.explainError(error);
         this.showError(message);
       }
@@ -895,22 +891,17 @@ export class RecordingsPageComponent implements OnDestroy {
     const transcript = this.selectedSessionTranscript();
     if (!player || !activeSegment || !transcript?.segments.length) {
       this.activeTranscriptSegmentId.set(null);
+      this.activePlaybackSubtitleText.set(null);
+      this.lastActiveTranscriptSegmentIndex = -1;
       return;
     }
 
     const segmentSessionStartSeconds = this.segmentSessionStartSeconds(activeSegment);
     const currentSessionSecond = segmentSessionStartSeconds + player.currentTime;
-    let fallbackTranscriptSegment: SessionTranscriptSegmentResponse | null = null;
-    const activeTranscriptSegment = transcript.segments.find((segment) => {
-      const start = Number.parseFloat(segment.startSeconds ?? '0');
-      const end = Number.parseFloat(segment.endSeconds ?? '0');
-      if (start <= currentSessionSecond) {
-        fallbackTranscriptSegment = segment;
-      }
-      return currentSessionSecond >= start && currentSessionSecond <= end;
-    }) ?? fallbackTranscriptSegment;
+    const activeTranscriptSegment = this.findActiveTranscriptSegment(transcript.segments, currentSessionSecond);
 
     this.activeTranscriptSegmentId.set(activeTranscriptSegment?.id ?? null);
+    this.activePlaybackSubtitleText.set(this.sanitizePlaybackSubtitle(activeTranscriptSegment?.text ?? null));
   }
 
   async generateTranscript(): Promise<void> {
@@ -921,7 +912,6 @@ export class RecordingsPageComponent implements OnDestroy {
 
     const requestedEngine = this.selectedTranscriptEngine();
     this.isTranscriptGenerating.set(true);
-        this.revokeSubtitleUrl();
 
     try {
       const [sessionTranscript, timeline] = await Promise.all([
@@ -937,10 +927,6 @@ export class RecordingsPageComponent implements OnDestroy {
         this.syncTimelineStatuses(timeline);
         this.startTranscriptPolling(session.sessionId, requestedEngine);
         this.handleVideoTimeUpdate();
-        const activeSegment = this.activeTimelineSegment();
-        if (activeSegment) {
-          await this.loadSubtitleTrackIfAvailable(activeSegment.recordingId, activeSegment.transcriptStatus);
-        }
       }
     } catch (error) {
       if (this.selectedSessionId() === session.sessionId) {
@@ -1087,10 +1073,6 @@ export class RecordingsPageComponent implements OnDestroy {
         this.syncTimelineStatuses(timeline);
         this.startTranscriptPolling(session.sessionId, requestedEngine);
         this.handleVideoTimeUpdate();
-        const activeSegment = this.activeTimelineSegment();
-        if (activeSegment) {
-          await this.loadSubtitleTrackIfAvailable(activeSegment.recordingId, activeSegment.transcriptStatus);
-        }
       }
     } catch (error) {
       if (this.selectedSessionId() === session.sessionId) {
@@ -1141,10 +1123,6 @@ export class RecordingsPageComponent implements OnDestroy {
         this.syncTimelineStatuses(timeline);
         this.startTranscriptPolling(sessionId, requestedEngine);
         this.handleVideoTimeUpdate();
-        const activeSegment = this.activeTimelineSegment();
-        if (activeSegment) {
-          await this.loadSubtitleTrackIfAvailable(activeSegment.recordingId, activeSegment.transcriptStatus);
-        }
       }
     } catch (error) {
     } finally {
@@ -1320,23 +1298,13 @@ export class RecordingsPageComponent implements OnDestroy {
     this.selectedTimelineSegmentIndex.set(index);
     this.selectedRecordingId.set(segment.recordingId);
     this.selectedPlaybackUrl.set(segment.playbackUrl);
-    const usedPreloadedSubtitle = this.preloadedSegmentIndex === index
-      && this.preloadedRecordingId === segment.recordingId
-      && this.preloadedSubtitleUrl;
-    this.revokeSubtitleUrl();
-    if (usedPreloadedSubtitle) {
-      this.selectedSubtitleUrl.set(this.preloadedSubtitleUrl);
-      this.preloadedSubtitleUrl = null;
-    }
     this.pendingAutoplay = autoplay;
     this.preloadedSegmentIndex = null;
     this.preloadedRecordingId = null;
     this.preloadedPlaybackUrl.set(null);
+    this.lastActiveTranscriptSegmentIndex = -1;
 
     try {
-      if (!usedPreloadedSubtitle) {
-        await this.loadSubtitleTrackIfAvailable(segment.recordingId, segment.transcriptStatus);
-      }
       this.handleVideoTimeUpdate();
       void this.preloadNextTimelineSegment(index);
       this.scrollToActiveSegment();
@@ -1408,39 +1376,11 @@ export class RecordingsPageComponent implements OnDestroy {
     await this.activateTimelineSegment(target.index, true);
   }
 
-  private async loadSubtitleTrackIfAvailable(recordingId: string, status?: RecordingTranscriptStatus | null): Promise<void> {
-    const subtitleUrl = await this.createSubtitleUrlIfAvailable(recordingId, status);
-    if (this.selectedRecordingId() !== recordingId) {
-      if (subtitleUrl) {
-        URL.revokeObjectURL(subtitleUrl);
-      }
-      return;
-    }
-
-    this.selectedSubtitleUrl.set(subtitleUrl);
-  }
-
-  private revokeSubtitleUrl(): void {
-    const subtitleUrl = this.selectedSubtitleUrl();
-    if (subtitleUrl) {
-      URL.revokeObjectURL(subtitleUrl);
-    }
-    this.selectedSubtitleUrl.set(null);
-  }
-
-  private revokePreloadedSubtitleUrl(): void {
-    if (this.preloadedSubtitleUrl) {
-      URL.revokeObjectURL(this.preloadedSubtitleUrl);
-      this.preloadedSubtitleUrl = null;
-    }
-  }
-
   private clearSegmentPreload(): void {
     this.segmentPreloadToken++;
     this.preloadedSegmentIndex = null;
     this.preloadedRecordingId = null;
     this.preloadedPlaybackUrl.set(null);
-    this.revokePreloadedSubtitleUrl();
     const preloadPlayer = this.timelinePreloadPlayer?.nativeElement;
     if (preloadPlayer) {
       preloadPlayer.removeAttribute('src');
@@ -1466,38 +1406,13 @@ export class RecordingsPageComponent implements OnDestroy {
     this.preloadedSegmentIndex = nextIndex;
     this.preloadedRecordingId = nextSegment.recordingId;
     this.preloadedPlaybackUrl.set(nextSegment.playbackUrl);
-    this.revokePreloadedSubtitleUrl();
-    const subtitleUrl = await this.createSubtitleUrlIfAvailable(
-      nextSegment.recordingId,
-      nextSegment.transcriptStatus
-    );
     if (preloadToken !== this.segmentPreloadToken || this.preloadedRecordingId !== nextSegment.recordingId) {
-      if (subtitleUrl) {
-        URL.revokeObjectURL(subtitleUrl);
-      }
       return;
     }
-    this.preloadedSubtitleUrl = subtitleUrl;
 
     const preloadPlayer = this.timelinePreloadPlayer?.nativeElement;
     if (preloadPlayer) {
       preloadPlayer.load();
-    }
-  }
-
-  private async createSubtitleUrlIfAvailable(
-    recordingId: string,
-    status?: RecordingTranscriptStatus | null
-  ): Promise<string | null> {
-    if (status !== 'READY') {
-      return null;
-    }
-
-    try {
-      const subtitleVtt = await this.api.getRecordingTranscriptSubtitles(recordingId);
-      return URL.createObjectURL(new Blob([subtitleVtt], { type: 'text/vtt' }));
-    } catch (error) {
-      return null;
     }
   }
 
@@ -1615,6 +1530,117 @@ export class RecordingsPageComponent implements OnDestroy {
     }
     const parsed = Number.parseFloat(confidence);
     return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  private findActiveTranscriptSegment(
+    segments: SessionTranscriptSegmentResponse[],
+    currentSessionSecond: number
+  ): SessionTranscriptSegmentResponse | null {
+    if (!segments.length) {
+      this.lastActiveTranscriptSegmentIndex = -1;
+      return null;
+    }
+
+    const cachedSegment = this.findTranscriptSegmentAtIndex(segments, this.lastActiveTranscriptSegmentIndex, currentSessionSecond);
+    if (cachedSegment) {
+      return cachedSegment;
+    }
+
+    const binaryIndex = this.findTranscriptSegmentIndexByTime(segments, currentSessionSecond);
+    if (binaryIndex >= 0) {
+      this.lastActiveTranscriptSegmentIndex = binaryIndex;
+      return segments[binaryIndex];
+    }
+
+    this.lastActiveTranscriptSegmentIndex = -1;
+    return null;
+  }
+
+  private findTranscriptSegmentAtIndex(
+    segments: SessionTranscriptSegmentResponse[],
+    index: number,
+    currentSessionSecond: number
+  ): SessionTranscriptSegmentResponse | null {
+    if (index < 0 || index >= segments.length) {
+      return null;
+    }
+
+    const candidateIndexes = [index, index + 1, index - 1];
+    for (const candidateIndex of candidateIndexes) {
+      const candidate = segments[candidateIndex];
+      if (!candidate) {
+        continue;
+      }
+
+      const start = this.parseTranscriptSecond(candidate.startSeconds);
+      const end = this.parseTranscriptSecond(candidate.endSeconds);
+      if (currentSessionSecond >= start && currentSessionSecond <= end) {
+        this.lastActiveTranscriptSegmentIndex = candidateIndex;
+        return candidate;
+      }
+    }
+
+    return null;
+  }
+
+  private findTranscriptSegmentIndexByTime(
+    segments: SessionTranscriptSegmentResponse[],
+    currentSessionSecond: number
+  ): number {
+    let low = 0;
+    let high = segments.length - 1;
+
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      const segment = segments[mid];
+      const start = this.parseTranscriptSecond(segment.startSeconds);
+      const end = this.parseTranscriptSecond(segment.endSeconds);
+
+      if (currentSessionSecond < start) {
+        high = mid - 1;
+        continue;
+      }
+
+      if (currentSessionSecond > end) {
+        low = mid + 1;
+        continue;
+      }
+
+      return mid;
+    }
+
+    return -1;
+  }
+
+  private parseTranscriptSecond(value: string | null | undefined): number {
+    const parsed = Number.parseFloat(value ?? '0');
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  private sanitizePlaybackSubtitle(text: string | null): string | null {
+    if (!text) {
+      return null;
+    }
+
+    const normalized = text
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .map((line) => line.replace(/\s+/g, ' ').trim())
+      .filter((line) => !!line)
+      .slice(0, 3)
+      .join('\n')
+      .trim();
+
+    if (!normalized) {
+      return null;
+    }
+
+    const maxLength = 180;
+    if (normalized.length <= maxLength) {
+      return normalized;
+    }
+
+    return `${normalized.slice(0, maxLength).trimEnd()}...`;
   }
 
   private scrollToViewerPanel(): void {

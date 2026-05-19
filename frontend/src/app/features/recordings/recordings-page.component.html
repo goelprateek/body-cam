@@ -299,17 +299,12 @@
               (canplay)="handleVideoCanPlay()"
               (timeupdate)="handleVideoTimeUpdate()"
               style="width: 100%; display: block;"
-            >
-              @if (selectedSubtitleUrl()) {
-                <track
-                  kind="subtitles"
-                  label="Transcript Subtitles"
-                  srclang="en"
-                  [attr.src]="selectedSubtitleUrl()"
-                  default
-                />
-              }
-            </video>
+            ></video>
+            @if (activePlaybackSubtitleText() && !showPoster()) {
+              <div class="video-subtitle-overlay" aria-live="polite">
+                <span>{{ activePlaybackSubtitleText() }}</span>
+              </div>
+            }
             @if (preloadedPlaybackUrl()) {
               <video
                 #timelinePreloadPlayer

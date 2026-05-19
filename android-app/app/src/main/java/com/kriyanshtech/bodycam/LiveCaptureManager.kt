@@ -7,6 +7,8 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.OrientationEventListener
+import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -80,6 +82,7 @@ class LiveCaptureManager(
     private var cameraProvider: ProcessCameraProvider? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var previewUseCase: Preview? = null
+    private var analysisUseCase: ImageAnalysis? = null
     private var activeRecording: Recording? = null
     private var localVideoTrack: LocalVideoTrack? = null
     private var videoCapturer: BitmapFrameCapturer? = null
@@ -100,6 +103,15 @@ class LiveCaptureManager(
     private var activeSegmentCapturedAt: Instant? = null
     private var activeSegmentStartedAt: Instant? = null
     private var activeSegmentSessionElapsedStartMs = 0L
+    private var currentTargetRotation = Surface.ROTATION_0
+    private val orientationListener = object : OrientationEventListener(appContext) {
+        override fun onOrientationChanged(orientation: Int) {
+            if (orientation == ORIENTATION_UNKNOWN) {
+                return
+            }
+            updateTargetRotation(orientationToSurfaceRotation(orientation))
+        }
+    }
 
     var onStopSafeToRelease: (() -> Unit)? = null
 
@@ -116,6 +128,8 @@ class LiveCaptureManager(
 
     fun bindPreview(previewView: PreviewView) {
         this.previewView = previewView
+        updateTargetRotation(previewView.display?.rotation ?: currentTargetRotation)
+        enableOrientationTracking()
         mainHandler.post {
             previewUseCase?.setSurfaceProvider(previewView.surfaceProvider)
         }
@@ -123,6 +137,7 @@ class LiveCaptureManager(
 
     fun unbindPreview() {
         this.previewView = null
+        disableOrientationTracking()
         mainHandler.post {
             previewUseCase?.setSurfaceProvider(null)
         }
@@ -130,6 +145,7 @@ class LiveCaptureManager(
 
     fun release() {
         stopImmediate()
+        disableOrientationTracking()
         cameraExecutor.shutdown()
         captureScope.cancel()
     }
@@ -201,6 +217,7 @@ class LiveCaptureManager(
         cameraProvider?.unbindAll()
         cameraProvider = null
         previewUseCase = null
+        analysisUseCase = null
         activeConfig = null
         currentHighQuality = false
         currentCameraFacing = CameraFacing.BACK
@@ -377,8 +394,11 @@ class LiveCaptureManager(
 
         val preferredFacing = pendingCameraFacing ?: currentCameraFacing
         val cameraSelector = selectCamera(provider, preferredFacing)
+        val targetRotation = previewView.display?.rotation ?: currentTargetRotation
+        updateTargetRotation(targetRotation)
 
         val preview = Preview.Builder().build().also {
+            it.targetRotation = targetRotation
             it.surfaceProvider = previewView.surfaceProvider
         }
         previewUseCase = preview
@@ -390,7 +410,9 @@ class LiveCaptureManager(
         val recorder = Recorder.Builder()
             .setQualitySelector(QualitySelector.from(targetQuality, FallbackStrategy.lowerQualityOrHigherThan(targetQuality)))
             .build()
-        val capture = VideoCapture.withOutput(recorder)
+        val capture = VideoCapture.withOutput(recorder).also {
+            it.targetRotation = targetRotation
+        }
         videoCapture = capture
         
         // Also adjust streaming analysis resolution to match bandwidth expectations
@@ -409,6 +431,10 @@ class LiveCaptureManager(
                     .build()
             )
             .build()
+            .also {
+                it.targetRotation = targetRotation
+            }
+        analysisUseCase = analysis
             
         var lastFrameTime = 0L
         analysis.setAnalyzer(cameraExecutor) { imageProxy ->
@@ -954,6 +980,39 @@ class LiveCaptureManager(
             preferredFacing
         } else {
             alternateOf(preferredFacing)
+        }
+    }
+
+    private fun enableOrientationTracking() {
+        if (orientationListener.canDetectOrientation()) {
+            orientationListener.enable()
+        }
+    }
+
+    private fun disableOrientationTracking() {
+        orientationListener.disable()
+    }
+
+    private fun updateTargetRotation(rotation: Int) {
+        if (rotation !in setOf(Surface.ROTATION_0, Surface.ROTATION_90, Surface.ROTATION_180, Surface.ROTATION_270)) {
+            return
+        }
+        if (currentTargetRotation == rotation) {
+            return
+        }
+
+        currentTargetRotation = rotation
+        previewUseCase?.targetRotation = rotation
+        videoCapture?.targetRotation = rotation
+        analysisUseCase?.targetRotation = rotation
+    }
+
+    private fun orientationToSurfaceRotation(orientation: Int): Int {
+        return when (orientation) {
+            in 45..134 -> Surface.ROTATION_270
+            in 135..224 -> Surface.ROTATION_180
+            in 225..314 -> Surface.ROTATION_90
+            else -> Surface.ROTATION_0
         }
     }
 
