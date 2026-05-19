@@ -325,6 +325,30 @@ mat-sidenav-content.expanded-content {
   margin-left: 250px !important;
 }
 
+@media (max-width: 768px) {
+  mat-sidenav {
+    position: fixed !important;
+    top: 72px !important; /* below header */
+    bottom: 0 !important;
+    height: calc(100vh - 72px) !important;
+    width: 250px !important;
+    transform: translateX(-100%) !important;
+    transition: transform 0.2s ease-in-out !important;
+    z-index: 1002 !important;
+    box-shadow: 4px 0 15px rgba(0, 0, 0, 0.25) !important;
+    visibility: visible !important;
+  }
+
+  mat-sidenav.expanded {
+    transform: translateX(0) !important;
+  }
+
+  mat-sidenav-content,
+  mat-sidenav-content.expanded-content {
+    margin-left: 0 !important;
+  }
+}
+
 .content-wrapper {
   height: calc(100vh - 72px);
   overflow-y: auto;
