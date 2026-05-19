@@ -526,6 +526,24 @@
         }
 
         @if (selectedTimeline()?.segments?.length) {
+          <!-- Mobile Dropdown Selector -->
+          <div class="timeline-segment-mobile-selector">
+            <label for="mobile-segment-select" class="sr-only">Select Segment</label>
+            <select
+              id="mobile-segment-select"
+              class="mobile-segment-select-input"
+              [value]="selectedTimelineSegmentIndex()"
+              (change)="onMobileSegmentSelect($event)"
+            >
+              @for (segment of selectedTimeline()?.segments || []; track segment.recordingId; let i = $index) {
+                <option [value]="i">
+                  Seg {{ i + 1 }} | {{ formatTimelineSegmentDuration(segment) }} {{ segmentWarning(segment) ? '(Gap/Warning)' : '' }}
+                </option>
+              }
+            </select>
+          </div>
+
+          <!-- Desktop Horizontal Strip -->
           <div class="timeline-segment-strip premium-scroll" #segmentStrip>
             @for (segment of selectedTimeline()?.segments || []; track segment.recordingId; let i = $index) {
               <button

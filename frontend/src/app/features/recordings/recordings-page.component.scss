@@ -844,6 +844,57 @@
   background: rgba(255, 255, 255, 0.08);
 }
 
+.timeline-segment-mobile-selector {
+  display: none;
+  margin-top: 0.5rem;
+  padding: 0 0.25rem;
+}
+
+.mobile-segment-select-input {
+  width: 100%;
+  padding: 0.75rem 1rem;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.04);
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  color: var(--ink);
+  font-size: 0.9rem;
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+  appearance: none;
+  background-image: url("data:image/svg+xml;utf8,<svg fill='black' height='24' viewBox='0 0 24 24' width='24' xmlns='http://www.w3.org/2000/svg'><path d='M7 10l5 5 5-5z'/><path d='M0 0h24v24H0z' fill='none'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  padding-right: 36px;
+  transition: border-color 0.2s, background-color 0.2s;
+
+  &:focus {
+    border-color: var(--brand);
+    background-color: rgba(0, 0, 0, 0.08);
+  }
+
+  option {
+    background: #ffffff;
+    color: var(--ink);
+  }
+}
+
+:host-context(.dark-theme) .mobile-segment-select-input {
+  background-color: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+  background-image: url("data:image/svg+xml;utf8,<svg fill='white' height='24' viewBox='0 0 24 24' width='24' xmlns='http://www.w3.org/2000/svg'><path d='M7 10l5 5 5-5z'/><path d='M0 0h24v24H0z' fill='none'/></svg>");
+
+  &:focus {
+    background-color: rgba(255, 255, 255, 0.12);
+  }
+
+  option {
+    background: #1a1f24;
+    color: #ffffff;
+  }
+}
+
 .timeline-segment-strip {
   display: flex;
   gap: 0.5rem;
@@ -1538,6 +1589,14 @@
 
   .evidence-actions {
     align-self: flex-start;
+  }
+
+  .timeline-segment-mobile-selector {
+    display: block;
+  }
+
+  .timeline-segment-strip {
+    display: none;
   }
 }
 

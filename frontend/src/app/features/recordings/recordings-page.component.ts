@@ -883,6 +883,14 @@ export class RecordingsPageComponent implements OnDestroy {
     await this.activateTimelineSegment(index, false);
   }
 
+  onMobileSegmentSelect(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const index = parseInt(select.value, 10);
+    if (!isNaN(index)) {
+      void this.selectTimelineSegment(index);
+    }
+  }
+
   handlePlaybackEnded(): void {
     const player = this.timelinePlayer?.nativeElement;
     const timeline = this.selectedTimeline();
