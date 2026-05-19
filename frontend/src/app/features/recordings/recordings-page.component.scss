@@ -983,7 +983,7 @@
   flex-direction: column;
   transition: box-shadow 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
   height: 100%;
-  max-height: calc(100vh - 11rem);
+  max-height: calc(100vh - 8rem);
 }
 
 .evidence-transcript-panel {
@@ -992,7 +992,7 @@
   overflow: hidden;
   transition: box-shadow 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
   height: 100%;
-  max-height: calc(100vh - 11rem);
+  max-height: calc(100vh - 8rem);
 }
 
 .evidence-viewer-panel:hover,
@@ -1528,6 +1528,32 @@
   .transcript-segment {
     grid-template-columns: 1fr;
     gap: 0.7rem;
+  }
+
+  .evidence-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
+  .evidence-actions {
+    align-self: flex-start;
+  }
+}
+
+@media (max-width: 600px) {
+  .controls-row {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    justify-content: center;
+  }
+
+  .controls-group {
+    gap: 0.35rem;
+  }
+
+  .custom-video-controls {
+    padding: 8px 12px;
   }
 }
 
