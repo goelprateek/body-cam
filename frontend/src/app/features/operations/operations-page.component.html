@@ -339,9 +339,17 @@
         <div class="viewer-stage premium-stage">
           @if (!remoteParticipantCount()) {
             <div class="viewer-empty premium-empty-viewer">
-              <div class="radar-scan"></div>
+              <div class="radar-scan-container">
+                <div class="radar-grid"></div>
+                <div class="radar-sweep"></div>
+                <div class="radar-ping-ring ping-1"></div>
+                <div class="radar-ping-ring ping-2"></div>
+                <div class="radar-ping-ring ping-3"></div>
+                <div class="radar-scanning-glow"></div>
+              </div>
               <mat-icon class="huge-icon premium-huge-icon">videocam_off</mat-icon>
-              <strong>{{ viewerMessage() }}</strong>
+              <strong class="radar-status-text">{{ viewerMessage() }}</strong>
+              <span class="radar-kicker">Standby Diagnostics Online</span>
             </div>
           } @else if (primaryParticipant(); as participant) {
               <div class="viewer-featured-stage" #participantVideoHost [attr.data-participant-id]="participant.id">
@@ -356,8 +364,16 @@
                   </div>
                 } @else {
                   <div class="hud-overlay premium-hud">
+                    <div class="hud-grid-lines"></div>
+                    <div class="hud-crosshair">
+                      <div class="crosshair-center"></div>
+                    </div>
+                    <div class="hud-top-left-identity">
+                      <span class="hud-feed-id">FEED // BODY_CAM_ACTIVE</span>
+                      <span class="hud-feed-resolution">1080P // 60 FPS</span>
+                    </div>
                     <div class="hud-top-right">
-                      <span class="hud-rec"><mat-icon>fiber_manual_record</mat-icon> REC</span>
+                      <span class="hud-rec"><mat-icon>fiber_manual_record</mat-icon> LIVE FEED</span>
                     </div>
                     <div class="hud-corners">
                       <div class="corner tl"></div>
@@ -371,9 +387,19 @@
                   <div class="viewer-tile-copy">
                     <span>{{ participant.videoTrack ? 'Live camera' : 'Audio only' }}</span>
                   </div>
-                  <span class="viewer-tile-chip" [class.viewer-tile-chip-muted]="!participant.audioTrack">
-                    {{ participant.audioTrack ? 'Mic live' : 'Muted' }}
-                  </span>
+                  <div class="viewer-audio-status-group">
+                    @if (participant.audioTrack) {
+                      <div class="mic-wave-anim">
+                        <span class="bar bar-1"></span>
+                        <span class="bar bar-2"></span>
+                        <span class="bar bar-3"></span>
+                        <span class="bar bar-4"></span>
+                      </div>
+                    }
+                    <span class="viewer-tile-chip" [class.viewer-tile-chip-muted]="!participant.audioTrack">
+                      {{ participant.audioTrack ? 'Mic live' : 'Muted' }}
+                    </span>
+                  </div>
                 </div>
                 @if (overlayParticipants().length && isOverlayOpen()) {
                   <div class="viewer-overlay-stack premium-scroll">
@@ -391,9 +417,19 @@
                               <strong>{{ overlayParticipant.name }}</strong>
                               <span>{{ overlayParticipant.videoTrack ? 'Participant camera' : 'Audio only' }}</span>
                             </div>
-                            <span class="viewer-tile-chip" [class.viewer-tile-chip-muted]="!overlayParticipant.audioTrack">
-                              {{ overlayParticipant.audioTrack ? 'Mic live' : 'Muted' }}
-                            </span>
+                            <div class="viewer-audio-status-group">
+                              @if (overlayParticipant.audioTrack) {
+                                <div class="mic-wave-anim micro-wave">
+                                  <span class="bar bar-1"></span>
+                                  <span class="bar bar-2"></span>
+                                  <span class="bar bar-3"></span>
+                                  <span class="bar bar-4"></span>
+                                </div>
+                              }
+                              <span class="viewer-tile-chip" [class.viewer-tile-chip-muted]="!overlayParticipant.audioTrack">
+                                {{ overlayParticipant.audioTrack ? 'Mic live' : 'Muted' }}
+                              </span>
+                            </div>
                           </div>
                         </div>
                         <div #participantAudioHost class="sr-only" aria-hidden="true" [attr.data-participant-id]="overlayParticipant.id"></div>

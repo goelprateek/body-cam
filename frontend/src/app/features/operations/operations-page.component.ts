@@ -26,9 +26,9 @@ import { LiveRoomRemoteParticipant, LiveRoomService } from './live-room.service'
 import { OperatorApiService } from './operator-api.service';
 import { SessionInviteResponse, SessionInviteRole, SessionResponse } from './operator.models';
 
-type ViewerAspectMode = 'cover' | 'contain' | 'fill' | 'none' | 'scale-down';
+type ViewerAspectMode = 'cover' | 'contain' | 'fill';
 
-const ASPECT_MODES: ViewerAspectMode[] = ['cover', 'contain', 'fill', 'none', 'scale-down'];
+const ASPECT_MODES: ViewerAspectMode[] = ['cover', 'contain', 'fill'];
 
 @Component({
   selector: 'app-operations-page',
@@ -243,31 +243,25 @@ export class OperationsPageComponent implements AfterViewInit, OnDestroy {
 
   viewerAspectIcon(): string {
     switch (this.viewerAspectMode()) {
-      case 'cover': return 'crop_free';
+      case 'cover': return 'zoom_out_map';
       case 'contain': return 'fit_screen';
       case 'fill': return 'aspect_ratio';
-      case 'none': return 'crop_original';
-      case 'scale-down': return 'compress';
     }
   }
 
   viewerAspectLabel(): string {
     switch (this.viewerAspectMode()) {
-      case 'cover': return 'Centrally Filled';
-      case 'contain': return 'Fit Screen';
-      case 'fill': return 'Fill Stretch';
-      case 'none': return 'Original Size';
-      case 'scale-down': return 'Best Fit';
+      case 'cover': return 'Zoom Fill (Cropped)';
+      case 'contain': return 'Fit Entire Video';
+      case 'fill': return 'Stretch Fill';
     }
   }
 
   viewerAspectTooltip(): string {
     switch (this.viewerAspectMode()) {
-      case 'cover': return 'Switch to Fit Screen';
-      case 'contain': return 'Switch to Fill Stretch';
-      case 'fill': return 'Switch to Original Size';
-      case 'none': return 'Switch to Best Fit';
-      case 'scale-down': return 'Switch to Centrally Filled';
+      case 'cover': return 'Switch to Fit Entire Video';
+      case 'contain': return 'Switch to Stretch Fill';
+      case 'fill': return 'Switch to Zoom Fill (Cropped)';
     }
   }
 

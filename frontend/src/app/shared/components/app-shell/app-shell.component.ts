@@ -18,7 +18,12 @@ import { LayoutService } from '@shared/services/layout.service';
   ],
   template: `
     <mat-sidenav-container class="app-container">
-      <mat-sidenav mode="side" opened [class.expanded]="layout.sidebarExpanded()">
+      <mat-sidenav 
+        [mode]="layout.isMobile() ? 'over' : 'side'" 
+        [opened]="layout.isMobile() ? layout.sidebarExpanded() : true"
+        [class.expanded]="layout.sidebarExpanded()"
+        (closedStart)="onSidenavClosedStart()"
+      >
         <app-sidebar-nav></app-sidebar-nav>
       </mat-sidenav>
 
@@ -47,4 +52,10 @@ import { LayoutService } from '@shared/services/layout.service';
 })
 export class AppShellComponent {
   readonly layout = inject(LayoutService);
+
+  onSidenavClosedStart(): void {
+    if (this.layout.isMobile()) {
+      this.layout.sidebarExpanded.set(false);
+    }
+  }
 }

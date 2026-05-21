@@ -32,13 +32,13 @@ import { LayoutService } from '@shared/services/layout.service';
       </header>
 
       <nav class="custom-nav" aria-label="Primary navigation">
-        <a class="nav-item" routerLink="/" routerLinkActive="active-nav" [routerLinkActiveOptions]="{ exact: true }" matTooltip="Operations" matTooltipPosition="right" [matTooltipDisabled]="layout.sidebarExpanded()">
+        <a class="nav-item" routerLink="/" routerLinkActive="active-nav" [routerLinkActiveOptions]="{ exact: true }" matTooltip="Operations" matTooltipPosition="right" [matTooltipDisabled]="layout.sidebarExpanded()" (click)="onNavItemClick()">
           <mat-icon class="nav-icon">dashboard</mat-icon>
           @if (layout.sidebarExpanded()) {
             <span class="nav-label">Operations</span>
           }
         </a>
-        <a class="nav-item" routerLink="/recordings" routerLinkActive="active-nav" matTooltip="Recordings" matTooltipPosition="right" [matTooltipDisabled]="layout.sidebarExpanded()">
+        <a class="nav-item" routerLink="/recordings" routerLinkActive="active-nav" matTooltip="Recordings" matTooltipPosition="right" [matTooltipDisabled]="layout.sidebarExpanded()" (click)="onNavItemClick()">
           <mat-icon class="nav-icon">video_library</mat-icon>
           @if (layout.sidebarExpanded()) {
             <span class="nav-label">Recordings</span>
@@ -68,5 +68,11 @@ export class SidebarNavComponent {
     return this.theme.theme() === 'dark'
       ? 'assets/brand/logo-dark.png'
       : 'assets/brand/logo-light.png';
+  }
+
+  onNavItemClick(): void {
+    if (this.layout.isMobile()) {
+      this.layout.sidebarExpanded.set(false);
+    }
   }
 }
