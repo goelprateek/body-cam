@@ -211,9 +211,29 @@
             <mat-icon>{{ integrityIcon(selectedTimeline()?.integrityStatus) }}</mat-icon>
             <span>{{ integrityLabel(selectedTimeline()?.integrityStatus) }}</span>
           </div>
-          <div class="meta-item">
+          <div class="meta-item segment-nav-meta">
+            <button 
+              mat-icon-button 
+              type="button"
+              class="micro-icon-btn nav-arrow-btn" 
+              [disabled]="selectedTimelineSegmentIndex() === 0" 
+              (click)="selectTimelineSegment(selectedTimelineSegmentIndex() - 1); $event.stopPropagation()"
+              matTooltip="Previous Segment"
+            >
+              <mat-icon>chevron_left</mat-icon>
+            </button>
             <mat-icon>queue_play_next</mat-icon>
-            <span>Seg {{ selectedTimelineSegmentOrdinal() }} of {{ selectedTimeline()?.segments?.length || 0 }}</span>
+            <span class="segment-nav-text">Seg {{ selectedTimelineSegmentOrdinal() }} / {{ selectedTimeline()?.segments?.length || 0 }}</span>
+            <button 
+              mat-icon-button 
+              type="button"
+              class="micro-icon-btn nav-arrow-btn" 
+              [disabled]="selectedTimelineSegmentIndex() >= (selectedTimeline()?.segments?.length || 0) - 1" 
+              (click)="selectTimelineSegment(selectedTimelineSegmentIndex() + 1); $event.stopPropagation()"
+              matTooltip="Next Segment"
+            >
+              <mat-icon>chevron_right</mat-icon>
+            </button>
           </div>
           
           <div class="spacer"></div>
@@ -535,10 +555,22 @@
               [value]="selectedTimelineSegmentIndex()"
               (change)="onMobileSegmentSelect($event)"
             >
-              @for (segment of selectedTimeline()?.segments || []; track segment.recordingId; let i = $index) {
-                <option [value]="i">
-                  Seg {{ i + 1 }} | {{ formatTimelineSegmentDuration(segment) }} {{ segmentWarning(segment) ? '(Gap/Warning)' : '' }}
-                </option>
+              @if ((selectedTimeline()?.segments?.length || 0) <= 20) {
+                @for (segment of selectedTimeline()?.segments || []; track segment.recordingId; let i = $index) {
+                  <option [value]="i">
+                    Seg {{ i + 1 }} | {{ formatTimelineSegmentDuration(segment) }} {{ segmentWarning(segment) ? '(Gap/Warning)' : '' }}
+                  </option>
+                }
+              } @else {
+                @for (group of groupedTimelineSegments(); track group.label) {
+                  <optgroup [label]="group.label">
+                    @for (item of group.items; track item.segment.recordingId) {
+                      <option [value]="item.globalIndex">
+                        Seg {{ item.globalIndex + 1 }} | {{ formatTimelineSegmentDuration(item.segment) }} {{ segmentWarning(item.segment) ? '(Gap/Warning)' : '' }}
+                      </option>
+                    }
+                  </optgroup>
+                }
               }
             </select>
           </div>

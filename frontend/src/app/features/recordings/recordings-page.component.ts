@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, ElementRef, OnDestroy, ViewChild, inject, signal, HostListener } from '@angular/core';
+import { Component, ElementRef, OnDestroy, ViewChild, inject, signal, HostListener, computed } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatIconModule } from '@angular/material/icon';
@@ -77,6 +77,44 @@ export class RecordingsPageComponent implements OnDestroy {
   readonly investigationSearchResults = signal<RecordingInvestigationSearchResponse | null>(null);
   readonly selectedSessionId = signal<string | null>(null);
   readonly selectedTimeline = signal<SessionRecordingTimelineResponse | null>(null);
+
+  readonly groupedTimelineSegments = computed(() => {
+    const timeline = this.selectedTimeline();
+    if (!timeline || !timeline.segments?.length) {
+      return [];
+    }
+
+    const segments = timeline.segments;
+    const groups: { label: string; items: { segment: SessionRecordingTimelineSegmentResponse; globalIndex: number }[] }[] = [];
+    const groupSize = 10;
+
+    for (let i = 0; i < segments.length; i += groupSize) {
+      const chunk = segments.slice(i, i + groupSize);
+      const startSeg = i + 1;
+      const endSeg = Math.min(i + groupSize, segments.length);
+      
+      let label = `Segments ${startSeg} - ${endSeg}`;
+      
+      const firstSeg = chunk[0];
+      const lastSeg = chunk[chunk.length - 1];
+      if (firstSeg.sessionElapsedStartMs != null && lastSeg.sessionElapsedEndMs != null) {
+        const startSec = Math.round(firstSeg.sessionElapsedStartMs / 1000);
+        const endSec = Math.round(lastSeg.sessionElapsedEndMs / 1000);
+        label = `Seg ${startSeg}-${endSeg} (${this.formatDurationFromSeconds(startSec)} - ${this.formatDurationFromSeconds(endSec)})`;
+      }
+
+      groups.push({
+        label,
+        items: chunk.map((segment, index) => ({
+          segment,
+          globalIndex: i + index
+        }))
+      });
+    }
+
+    return groups;
+  });
+
   readonly selectedSessionExport = signal<SessionRecordingExportResponse | null>(null);
   readonly selectedTimelineSegmentIndex = signal(0);
   readonly selectedRecordingId = signal<string | null>(null);
