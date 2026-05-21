@@ -405,23 +405,22 @@
 
 .video-subtitle-overlay {
   position: absolute;
-  left: 50%;
-  bottom: clamp(3.6rem, 7vw, 5.8rem);
-  transform: translateX(-50%);
+  inset-inline: clamp(1rem, 3vw, 2rem);
+  bottom: clamp(1.15rem, 2.8vw, 2rem);
   z-index: 4;
-  width: min(82%, 56rem);
   display: flex;
   justify-content: center;
   pointer-events: none;
-  text-align: center;
+  text-align: left;
 }
 
 .video-subtitle-overlay span {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   overflow: hidden;
   white-space: pre-line;
+  width: min(100%, 34rem);
   padding: 0.55rem 0.9rem;
   border-radius: 12px;
   background: rgba(0, 0, 0, 0.72);
@@ -469,11 +468,14 @@
 
 @media (max-width: 720px) {
   .video-subtitle-overlay {
-    width: min(90%, 40rem);
-    bottom: 4.4rem;
+    inset-inline: 0.85rem;
+    bottom: 3.75rem;
+    text-align: center;
   }
 
   .video-subtitle-overlay span {
+    width: 100%;
+    -webkit-line-clamp: 3;
     font-size: 0.85rem;
     padding: 0.5rem 0.75rem;
   }
