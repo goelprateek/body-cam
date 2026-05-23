@@ -2,6 +2,10 @@ package com.kriyanshtech.bodycam
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.hardware.camera2.CaptureRequest
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Environment
 import android.os.Handler
@@ -9,6 +13,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.OrientationEventListener
 import android.view.Surface
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -31,6 +36,7 @@ import androidx.core.content.ContextCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
@@ -103,6 +109,13 @@ class LiveCaptureManager(
     private var activeSegmentCapturedAt: Instant? = null
     private var activeSegmentStartedAt: Instant? = null
     private var activeSegmentSessionElapsedStartMs = 0L
+    private var segmentRestartPendingForRotation = false
+    private var profileRebindPending = false
+    private var liveStreamProfile = STANDARD_LIVE_PROFILE
+    private var pendingLiveStreamProfile = STANDARD_LIVE_PROFILE
+    private var latestDownstreamKbps: Int? = null
+    private var latestUpstreamKbps: Int? = null
+    private var latestNetworkLabel: String = "unknown network"
     private var currentTargetRotation = Surface.ROTATION_0
     private val orientationListener = object : OrientationEventListener(appContext) {
         override fun onOrientationChanged(orientation: Int) {
@@ -213,6 +226,7 @@ class LiveCaptureManager(
         room?.disconnect()
         room = null
         videoCapturer = null
+        unregisterAdaptiveCallbacks()
         recycleQueuedLiveKitFrames()
         cameraProvider?.unbindAll()
         cameraProvider = null
@@ -228,6 +242,13 @@ class LiveCaptureManager(
         delayedStopPending = false
         sessionRecordingStartedAtMs = 0L
         nextSegmentSequence = 0
+        segmentRestartPendingForRotation = false
+        profileRebindPending = false
+        liveStreamProfile = STANDARD_LIVE_PROFILE
+        pendingLiveStreamProfile = STANDARD_LIVE_PROFILE
+        latestDownstreamKbps = null
+        latestUpstreamKbps = null
+        latestNetworkLabel = "unknown network"
         resetActiveSegmentTracking()
     }
 
@@ -240,6 +261,8 @@ class LiveCaptureManager(
                 
                 activeConfig = config
                 currentHighQuality = highQuality
+                liveStreamProfile = profileFor(highQuality)
+                pendingLiveStreamProfile = liveStreamProfile
                 pendingCameraFacing = null
                 isSwitchingCamera = false
                 stopRequested = false
@@ -303,6 +326,7 @@ class LiveCaptureManager(
                         isStreaming = true,
                         streamStatus = "Live and publishing",
                         syncStatus = "Streaming + Local recording",
+                        liveProfileSummary = liveStreamProfile.summary,
                         usingFrontCamera = currentCameraFacing == CameraFacing.FRONT,
                         canFlipCamera = hasAlternateCamera(),
                         cameraSwitchInFlight = false,
@@ -355,10 +379,34 @@ class LiveCaptureManager(
 
     private var lastThermalStatus: Int = -1
     private var thermalListener: ((Int) -> Unit)? = null
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallbackRegistered = false
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            refreshNetworkState()
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            refreshNetworkState(networkCapabilities)
+        }
+
+        override fun onLost(network: Network) {
+            refreshNetworkState()
+        }
+    }
 
     private suspend fun bindCamera(owner: LifecycleOwner, previewView: PreviewView, highQuality: Boolean) {
         val provider = ProcessCameraProvider.getInstance(appContext).await()
         cameraProvider = provider
+        registerAdaptiveCallbacksIfNeeded()
+        val configuredProfile = if (profileRebindPending) {
+            pendingLiveStreamProfile
+        } else {
+            profileFor(highQuality)
+        }
+        liveStreamProfile = configuredProfile
+        pendingLiveStreamProfile = configuredProfile
+        applyAdaptiveLiveProfile("camera bind")
 
         // Monitor thermal state if available (API 29+)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
@@ -385,6 +433,7 @@ class LiveCaptureManager(
                         } else {
                             _state.value = _state.value.copy(thermalThrottling = false)
                         }
+                        applyAdaptiveLiveProfile("thermal status")
                     }
                 }
                 thermalListener = listener
@@ -397,13 +446,16 @@ class LiveCaptureManager(
         val targetRotation = previewView.display?.rotation ?: currentTargetRotation
         updateTargetRotation(targetRotation)
 
-        val preview = Preview.Builder().build().also {
+        val previewBuilder = Preview.Builder()
+        configureCamera2Interop(previewBuilder)
+        val preview = previewBuilder.build().also {
             it.targetRotation = targetRotation
             it.surfaceProvider = previewView.surfaceProvider
         }
         previewUseCase = preview
 
-        // Use SD (480p) as default to save data/bandwidth, allow FHD (1080p) as high quality option
+        // Keep the existing local segment recording choices intact while the shared live
+        // analyzer path runs at the repo's safer 720p profile.
         val targetQuality = if (highQuality) Quality.FHD else Quality.SD
         android.util.Log.d("LiveCaptureManager", "Configuring recording with quality: $targetQuality")
         
@@ -415,22 +467,20 @@ class LiveCaptureManager(
         }
         videoCapture = capture
         
-        // Also adjust streaming analysis resolution to match bandwidth expectations
-        // We use a fixed 480p for analysis as Bitmap-based streaming is CPU intensive
-        val analysisResolution = Size(640, 480)
-        val analysis = ImageAnalysis.Builder()
+        val analysisBuilder = ImageAnalysis.Builder()
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setResolutionSelector(
                 ResolutionSelector.Builder()
                     .setResolutionStrategy(
                         ResolutionStrategy(
-                            analysisResolution,
+                            liveStreamProfile.analysisResolution,
                             ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
                         )
                     )
                     .build()
             )
-            .build()
+        configureCamera2Interop(analysisBuilder)
+        val analysis = analysisBuilder.build()
             .also {
                 it.targetRotation = targetRotation
             }
@@ -438,9 +488,8 @@ class LiveCaptureManager(
             
         var lastFrameTime = 0L
         analysis.setAnalyzer(cameraExecutor) { imageProxy ->
-            val currentTime = System.currentTimeMillis()
-            // Throttle to ~10 FPS (100ms) to prevent OOM and CPU exhaustion during YUV->Bitmap conversion
-            if (currentTime - lastFrameTime < 100) {
+            val currentTime = SystemClock.elapsedRealtime()
+            if (currentTime - lastFrameTime < liveStreamProfile.frameIntervalMs) {
                 imageProxy.close()
                 return@setAnalyzer
             }
@@ -455,26 +504,17 @@ class LiveCaptureManager(
 
                 try {
                     val bitmap = proxy.toBitmapCompatible()
-                    val rotationDegrees = proxy.imageInfo.rotationDegrees
-
-                    val finalBitmap = if (currentCameraFacing == CameraFacing.FRONT) {
-                        val matrix = android.graphics.Matrix().apply { postScale(-1f, 1f) }
-                        val flipped = android.graphics.Bitmap.createBitmap(
-                            bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
-                        )
-                        if (flipped != bitmap && !bitmap.isRecycled) {
-                            bitmap.recycle()
-                        }
-                        flipped.ensureArgb8888()
-                    } else {
-                        bitmap
-                    }
+                    val finalBitmap = transformBitmapForStreaming(
+                        bitmap = bitmap,
+                        rotationDegrees = proxy.imageInfo.rotationDegrees,
+                        mirrorHorizontally = currentCameraFacing == CameraFacing.FRONT
+                    )
                     
                     if (isTrackStarted) {
                         // Keep a small backlog of recent frames alive while LiveKit's
                         // native video thread finishes consuming them.
                         retainLiveKitFrame(finalBitmap)
-                        currentCapturer.pushBitmap(finalBitmap, rotationDegrees)
+                        currentCapturer.pushBitmap(finalBitmap, 0)
                     } else if (!finalBitmap.isRecycled) {
                         finalBitmap.recycle()
                     }
@@ -526,6 +566,7 @@ class LiveCaptureManager(
         currentCameraFacing = resolvedFacing(provider, preferredFacing)
         pendingCameraFacing = null
         _state.value = _state.value.copy(
+            liveProfileSummary = liveStreamProfile.summary,
             usingFrontCamera = currentCameraFacing == CameraFacing.FRONT,
             canFlipCamera = hasAlternateCamera(provider)
         )
@@ -657,12 +698,16 @@ class LiveCaptureManager(
                     }
                 }
 
+                val shouldRebindForProfile = profileRebindPending
                 activeSegmentStartedAtMs = 0L
                 activeSegmentHasData = false
+                segmentRestartPendingForRotation = false
                 resetActiveSegmentTracking()
 
                 if (pendingCameraFacing != null) {
                     switchCameraAndResume(pendingCameraFacing!!)
+                } else if (shouldRebindForProfile) {
+                    rebindCapturePipelineForLiveProfile()
                 } else if (_state.value.isStreaming) {
                     startSegmentRecording()
                 } else if (stopRequested) {
@@ -722,7 +767,13 @@ class LiveCaptureManager(
         val fileName = file.name
         pendingUploadIds += workId
         uploadWorkStates[workId] = WorkInfo.State.ENQUEUED
-        workManager.enqueue(request)
+        // Preserve per-session segment order so the backend timeline does not temporarily
+        // see segment N+1 before segment N finishes uploading or retrying.
+        workManager.beginUniqueWork(
+            uploadQueueName(config.sessionId),
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            request
+        ).enqueue()
         publishUploadQueueState("Queued $fileName")
 
         captureScope.launch {
@@ -821,6 +872,8 @@ class LiveCaptureManager(
         }
     }
 
+    private fun uploadQueueName(sessionId: String): String = "recording-upload-$sessionId"
+
     private fun stopActiveRecordingSafely() {
         val recording = activeRecording ?: return
         if (activeSegmentHasData) {
@@ -839,6 +892,61 @@ class LiveCaptureManager(
             delayedStopPending = true
             _state.value = _state.value.copy(syncStatus = "Waiting for camera warm-up before finalizing segment")
             mainHandler.postDelayed(delayedRecordingStopper, remainingDelayMs)
+        }
+    }
+
+    private fun transformBitmapForStreaming(
+        bitmap: Bitmap,
+        rotationDegrees: Int,
+        mirrorHorizontally: Boolean
+    ): Bitmap {
+        if (rotationDegrees == 0 && !mirrorHorizontally) {
+            return bitmap
+        }
+
+        val matrix = android.graphics.Matrix().apply {
+            if (rotationDegrees != 0) {
+                postRotate(rotationDegrees.toFloat())
+            }
+            if (mirrorHorizontally) {
+                postScale(-1f, 1f)
+            }
+        }
+        val transformed = android.graphics.Bitmap.createBitmap(
+            bitmap,
+            0,
+            0,
+            bitmap.width,
+            bitmap.height,
+            matrix,
+            true
+        )
+        if (transformed != bitmap && !bitmap.isRecycled) {
+            bitmap.recycle()
+        }
+        return transformed.ensureArgb8888()
+    }
+
+    private fun requestSegmentRestartForRotationChange() {
+        captureScope.launch {
+            operationMutex.withLock {
+                if (
+                    segmentRestartPendingForRotation ||
+                    activeRecording == null ||
+                    !_state.value.isStreaming ||
+                    stopRequested ||
+                    pendingCameraFacing != null ||
+                    isSwitchingCamera
+                ) {
+                    return@withLock
+                }
+
+                segmentRestartPendingForRotation = true
+                _state.value = _state.value.copy(
+                    syncStatus = "Rotating capture for the new device orientation"
+                )
+                stopActiveRecordingSafely()
+            }
         }
     }
 
@@ -953,6 +1061,185 @@ class LiveCaptureManager(
         throw IllegalStateException("No available camera found")
     }
 
+    private fun configureCamera2Interop(builder: Preview.Builder) {
+        val extender = Camera2Interop.Extender(builder)
+        extender.setCaptureRequestOption(
+            CaptureRequest.CONTROL_AF_MODE,
+            CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+        )
+        extender.setCaptureRequestOption(
+            CaptureRequest.CONTROL_AE_MODE,
+            CaptureRequest.CONTROL_AE_MODE_ON
+        )
+        extender.setCaptureRequestOption(
+            CaptureRequest.CONTROL_AWB_MODE,
+            CaptureRequest.CONTROL_AWB_MODE_AUTO
+        )
+        extender.setCaptureRequestOption(
+            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+        )
+    }
+
+    private fun configureCamera2Interop(builder: ImageAnalysis.Builder) {
+        val extender = Camera2Interop.Extender(builder)
+        extender.setCaptureRequestOption(
+            CaptureRequest.CONTROL_AF_MODE,
+            CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+        )
+        extender.setCaptureRequestOption(
+            CaptureRequest.CONTROL_AE_MODE,
+            CaptureRequest.CONTROL_AE_MODE_ON
+        )
+        extender.setCaptureRequestOption(
+            CaptureRequest.CONTROL_AWB_MODE,
+            CaptureRequest.CONTROL_AWB_MODE_AUTO
+        )
+        extender.setCaptureRequestOption(
+            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+        )
+    }
+
+    private fun registerAdaptiveCallbacksIfNeeded() {
+        if (connectivityManager == null) {
+            connectivityManager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        }
+        if (!networkCallbackRegistered) {
+            runCatching {
+                connectivityManager?.registerDefaultNetworkCallback(networkCallback)
+                networkCallbackRegistered = true
+            }.onFailure {
+                android.util.Log.w("LiveCaptureManager", "Unable to register network callback", it)
+            }
+        }
+        refreshNetworkState()
+    }
+
+    private fun unregisterAdaptiveCallbacks() {
+        if (networkCallbackRegistered) {
+            runCatching {
+                connectivityManager?.unregisterNetworkCallback(networkCallback)
+            }.onFailure {
+                android.util.Log.w("LiveCaptureManager", "Unable to unregister network callback", it)
+            }
+            networkCallbackRegistered = false
+        }
+    }
+
+    private fun refreshNetworkState(capabilitiesOverride: NetworkCapabilities? = null) {
+        val connectivity = connectivityManager
+            ?: appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        connectivityManager = connectivity
+        val capabilities = capabilitiesOverride ?: connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
+        latestDownstreamKbps = capabilities?.linkDownstreamBandwidthKbps?.takeIf { it > 0 }
+        latestUpstreamKbps = capabilities?.linkUpstreamBandwidthKbps?.takeIf { it > 0 }
+        latestNetworkLabel = when {
+            capabilities == null -> "network unavailable"
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            else -> "network"
+        }
+        applyAdaptiveLiveProfile("network change")
+    }
+
+    private fun applyAdaptiveLiveProfile(reason: String) {
+        val targetProfile = determineAdaptiveProfile()
+        if (targetProfile == liveStreamProfile && targetProfile == pendingLiveStreamProfile) {
+            _state.value = _state.value.copy(liveProfileSummary = targetProfile.summary)
+            return
+        }
+
+        pendingLiveStreamProfile = targetProfile
+        if (targetProfile.analysisResolution != liveStreamProfile.analysisResolution) {
+            requestCapturePipelineRebindForProfileChange(targetProfile, reason)
+        } else {
+            liveStreamProfile = targetProfile
+            _state.value = _state.value.copy(liveProfileSummary = targetProfile.summary)
+        }
+    }
+
+    private fun determineAdaptiveProfile(): LiveStreamProfile {
+        val preferredProfile = profileFor(currentHighQuality)
+        val downstreamKbps = latestDownstreamKbps
+        val severeThermal = lastThermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+        val moderateThermal = lastThermalStatus >= android.os.PowerManager.THERMAL_STATUS_MODERATE
+
+        return when {
+            severeThermal -> LOW_BANDWIDTH_LIVE_PROFILE.withReason("thermal protection")
+            downstreamKbps != null && downstreamKbps < 1_500 -> LOW_BANDWIDTH_LIVE_PROFILE.withReason("low $latestNetworkLabel bandwidth")
+            downstreamKbps != null && downstreamKbps < 2_500 -> STANDARD_LIVE_PROFILE.withReason("$latestNetworkLabel constrained")
+            moderateThermal && preferredProfile == HIGH_QUALITY_LIVE_PROFILE ->
+                STANDARD_LIVE_PROFILE.withReason("thermal balancing")
+            else -> preferredProfile.withReason("stable $latestNetworkLabel")
+        }
+    }
+
+    private fun requestCapturePipelineRebindForProfileChange(targetProfile: LiveStreamProfile, reason: String) {
+        captureScope.launch {
+            operationMutex.withLock {
+                pendingLiveStreamProfile = targetProfile
+                if (
+                    profileRebindPending ||
+                    activeRecording == null ||
+                    !_state.value.isStreaming ||
+                    stopRequested ||
+                    pendingCameraFacing != null ||
+                    isSwitchingCamera
+                ) {
+                    _state.value = _state.value.copy(liveProfileSummary = targetProfile.summary)
+                    return@withLock
+                }
+
+                profileRebindPending = true
+                _state.value = _state.value.copy(
+                    syncStatus = "Adapting live profile for $reason",
+                    liveProfileSummary = targetProfile.summary
+                )
+                stopActiveRecordingSafely()
+            }
+        }
+    }
+
+    private fun rebindCapturePipelineForLiveProfile() {
+        val preview = previewView ?: run {
+            profileRebindPending = false
+            liveStreamProfile = pendingLiveStreamProfile
+            return
+        }
+        captureScope.launch {
+            runCatching {
+                bindCamera(captureLifecycleOwner, preview, currentHighQuality)
+            }.onSuccess {
+                profileRebindPending = false
+                _state.value = _state.value.copy(
+                    syncStatus = "Live profile adapted",
+                    liveProfileSummary = liveStreamProfile.summary
+                )
+                if (_state.value.isStreaming) {
+                    startSegmentRecording()
+                }
+            }.onFailure { exception ->
+                profileRebindPending = false
+                liveStreamProfile = STANDARD_LIVE_PROFILE
+                pendingLiveStreamProfile = STANDARD_LIVE_PROFILE
+                _state.value = _state.value.copy(
+                    syncStatus = "Live profile adaptation failed",
+                    lastError = exception.message ?: "Unable to adapt live profile",
+                    liveProfileSummary = liveStreamProfile.summary
+                )
+                if (_state.value.isStreaming && activeRecording == null) {
+                    startSegmentRecording()
+                }
+            }
+        }
+    }
+
+    private fun profileFor(highQuality: Boolean): LiveStreamProfile {
+        return if (highQuality) HIGH_QUALITY_LIVE_PROFILE else STANDARD_LIVE_PROFILE
+    }
+
     private fun selectorFor(facing: CameraFacing): CameraSelector {
         return CameraSelector.Builder().requireLensFacing(facing.lensFacing).build()
     }
@@ -1005,6 +1292,7 @@ class LiveCaptureManager(
         previewUseCase?.targetRotation = rotation
         videoCapture?.targetRotation = rotation
         analysisUseCase?.targetRotation = rotation
+        requestSegmentRestartForRotationChange()
     }
 
     private fun orientationToSurfaceRotation(orientation: Int): Int {
@@ -1044,7 +1332,32 @@ class LiveCaptureManager(
         private const val MIN_UPLOAD_DURATION_SEC = 2
         private const val MIN_SEGMENT_STOP_DELAY_MS = 1200L
         private const val LIVEKIT_FRAME_BACKLOG_LIMIT = 3
+        private val STANDARD_LIVE_PROFILE = LiveStreamProfile(
+            analysisResolution = Size(1280, 720),
+            frameIntervalMs = 67L,
+            summary = "Live profile: 720p / 15 FPS balanced"
+        )
+        private val HIGH_QUALITY_LIVE_PROFILE = LiveStreamProfile(
+            analysisResolution = Size(1280, 720),
+            frameIntervalMs = 42L,
+            summary = "Live profile: 720p / 24 FPS high quality"
+        )
+        private val LOW_BANDWIDTH_LIVE_PROFILE = LiveStreamProfile(
+            analysisResolution = Size(640, 480),
+            frameIntervalMs = 100L,
+            summary = "Live profile: 480p / 10 FPS constrained"
+        )
         private val LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1", "10.0.2.2")
         private val LOOPBACK_PREFIX_REGEX = Regex("^(localhost|127\\.0\\.0\\.1|10\\.0\\.2\\.2)")
+    }
+
+    private data class LiveStreamProfile(
+        val analysisResolution: Size,
+        val frameIntervalMs: Long,
+        val summary: String
+    ) {
+        fun withReason(reason: String): LiveStreamProfile {
+            return copy(summary = "$summary ($reason)")
+        }
     }
 }

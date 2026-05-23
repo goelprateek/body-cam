@@ -29,7 +29,8 @@
     <string name="status_live">LIVE</string>
     <string name="env_managed">Managed by deployed environment</string>
     <string name="env_missing">Backend configuration missing</string>
+    <string name="live_profile_unavailable">Live profile unavailable</string>
 
     <!-- Settings -->
-    <string name="setting_high_quality">High Quality Recording (FHD)</string>
+    <string name="setting_high_quality">High Quality Capture (FHD + smoother live stream)</string>
 </resources>

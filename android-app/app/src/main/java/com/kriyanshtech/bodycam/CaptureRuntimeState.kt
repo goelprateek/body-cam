@@ -4,6 +4,7 @@ data class CaptureRuntimeState(
     val isStreaming: Boolean = false,
     val streamStatus: String = "Idle",
     val syncStatus: String = "Waiting for session start",
+    val liveProfileSummary: String = "Live profile unavailable",
     val uploadQueueSummary: String = "Queue clear",
     val pendingUploadCount: Int = 0,
     val queuedUploadCount: Int = 0,

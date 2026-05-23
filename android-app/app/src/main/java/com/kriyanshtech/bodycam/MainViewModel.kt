@@ -64,6 +64,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isStreaming = runtime.isStreaming,
                         streamStatus = runtime.streamStatus,
                         syncStatus = runtime.syncStatus,
+                        liveProfileSummary = runtime.liveProfileSummary,
                         uploadQueueSummary = runtime.uploadQueueSummary,
                         pendingUploadCount = runtime.pendingUploadCount,
                         queuedUploadCount = runtime.queuedUploadCount,

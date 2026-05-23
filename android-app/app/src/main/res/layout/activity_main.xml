@@ -364,10 +364,19 @@
                     </LinearLayout>
 
                     <TextView
-                        android:id="@+id/uploadQueueStatus"
+                        android:id="@+id/liveProfileStatus"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:text="Live profile unavailable" />
+
+                    <TextView
+                        android:id="@+id/uploadQueueStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
                         android:text="@string/upload_queue_clear"
                         android:textColor="@color/text_muted"
                         android:textSize="12sp"

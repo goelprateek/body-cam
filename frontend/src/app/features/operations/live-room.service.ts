@@ -40,8 +40,8 @@ export class LiveRoomService {
     this.disconnect();
 
     const room = new Room({
-      adaptiveStream: false,
-      dynacast: false
+      adaptiveStream: true,
+      dynacast: true
     });
 
     this.room = room;

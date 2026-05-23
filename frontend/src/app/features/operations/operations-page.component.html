@@ -364,7 +364,6 @@
                   </div>
                 } @else {
                   <div class="hud-overlay premium-hud">
-                    <div class="hud-grid-lines"></div>
                     <div class="hud-crosshair">
                       <div class="crosshair-center"></div>
                     </div>
@@ -385,6 +384,7 @@
                 }
                 <div class="viewer-featured-meta">
                   <div class="viewer-tile-copy">
+                    <strong>{{ participant.name }}</strong>
                     <span>{{ participant.videoTrack ? 'Live camera' : 'Audio only' }}</span>
                   </div>
                   <div class="viewer-audio-status-group">
