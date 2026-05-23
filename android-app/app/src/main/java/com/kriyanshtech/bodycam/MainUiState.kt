@@ -13,6 +13,7 @@ data class MainUiState(
     val sessionSummary: String = "",
     val streamStatus: String = "Idle",
     val syncStatus: String = "Waiting for login",
+    val liveProfileSummary: String = "Live profile unavailable",
     val uploadQueueSummary: String = "Queue clear",
     val pendingUploadCount: Int = 0,
     val queuedUploadCount: Int = 0,

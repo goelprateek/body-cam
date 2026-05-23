@@ -1,23 +1,36 @@
 package com.kriyanshtech.bodycam
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.ImageFormat
-import android.graphics.Rect
-import android.graphics.YuvImage
 import androidx.camera.core.ImageProxy
-import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
 
 fun ImageProxy.toBitmapCompatible(): Bitmap {
-    val nv21 = yuv420888ToNv21(this)
-    val yuvImage = YuvImage(nv21, ImageFormat.NV21, width, height, null)
-    val out = ByteArrayOutputStream()
-    yuvImage.compressToJpeg(Rect(0, 0, width, height), 100, out)
-    val imageBytes = out.toByteArray()
-    val decodedBitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
-        ?: throw IllegalStateException("Failed to decode camera frame into bitmap")
-    return decodedBitmap.ensureArgb8888()
+    val yPlane = planes[0]
+    val uPlane = planes[1]
+    val vPlane = planes[2]
+    val argb = IntArray(width * height)
+
+    for (row in 0 until height) {
+        val yRowOffset = row * yPlane.rowStride
+        val uvRow = row / 2
+        val uRowOffset = uvRow * uPlane.rowStride
+        val vRowOffset = uvRow * vPlane.rowStride
+
+        for (col in 0 until width) {
+            val y = yPlane.buffer.get(yRowOffset + col).toInt() and 0xFF
+            val uvCol = col / 2
+            val u = (uPlane.buffer.get(uRowOffset + uvCol * uPlane.pixelStride).toInt() and 0xFF) - 128
+            val v = (vPlane.buffer.get(vRowOffset + uvCol * vPlane.pixelStride).toInt() and 0xFF) - 128
+
+            val yAdjusted = (y - 16).coerceAtLeast(0)
+            val r = ((298 * yAdjusted + 409 * v + 128) shr 8).clampToColor()
+            val g = ((298 * yAdjusted - 100 * u - 208 * v + 128) shr 8).clampToColor()
+            val b = ((298 * yAdjusted + 516 * u + 128) shr 8).clampToColor()
+
+            argb[row * width + col] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+    }
+
+    return Bitmap.createBitmap(argb, width, height, Bitmap.Config.ARGB_8888)
 }
 
 fun Bitmap.ensureArgb8888(): Bitmap {
@@ -29,40 +42,10 @@ fun Bitmap.ensureArgb8888(): Bitmap {
     }
 }
 
-private fun yuv420888ToNv21(image: ImageProxy): ByteArray {
-    val pixelCount = image.width * image.height
-    val pixelSizeBits = ImageFormat.getBitsPerPixel(ImageFormat.YUV_420_888)
-    val outputBuffer = ByteArray(pixelCount * pixelSizeBits / 8)
-    val planes = image.planes
-
-    // Y-plane
-    val yBuffer = planes[0].buffer
-    val uBuffer = planes[1].buffer
-    val vBuffer = planes[2].buffer
-
-    val ySize = yBuffer.remaining()
-    val uSize = uBuffer.remaining()
-    val vSize = vBuffer.remaining()
-
-    var offset = 0
-    yBuffer.get(outputBuffer, offset, ySize)
-    offset += ySize
-
-    // Interleave V and U for NV21
-    val vRowStride = planes[2].rowStride
-    val vPixelStride = planes[2].pixelStride
-    val uRowStride = planes[1].rowStride
-    val uPixelStride = planes[1].pixelStride
-
-    for (row in 0 until image.height / 2) {
-        for (col in 0 until image.width / 2) {
-            val vIndex = row * vRowStride + col * vPixelStride
-            val uIndex = row * uRowStride + col * uPixelStride
-
-            outputBuffer[offset++] = vBuffer.get(vIndex)
-            outputBuffer[offset++] = uBuffer.get(uIndex)
-        }
+private fun Int.clampToColor(): Int {
+    return when {
+        this < 0 -> 0
+        this > 255 -> 255
+        else -> this
     }
-
-    return outputBuffer
 }

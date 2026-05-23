@@ -169,6 +169,7 @@ class MainActivity : ComponentActivity() {
         binding.sessionSummary.text = state.sessionSummary.ifBlank { "No active session" }
         binding.streamStatus.text = state.streamStatus
         binding.syncStatus.text = state.syncStatus
+        binding.liveProfileStatus.text = state.liveProfileSummary
         binding.uploadQueueStatus.text = state.uploadQueueSummary
         binding.uploadQueueStatus.visibility =
             if (state.pendingUploadCount > 0 || state.isStreaming || state.actionInFlight) View.VISIBLE else View.GONE

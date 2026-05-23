@@ -98,7 +98,10 @@ export class SessionBrowserJoinPageComponent implements OnDestroy {
       const tokenResponse = await this.api.createPublicInviteJoinToken(this.inviteToken, participantName);
       this.disconnect();
 
-      const room = new Room();
+      const room = new Room({
+        adaptiveStream: true,
+        dynacast: true
+      });
       this.bindRoomEvents(room);
       await room.connect(tokenResponse.liveKitUrl, tokenResponse.token);
 
