@@ -3,6 +3,7 @@ package com.kriyanshtech.bodycam.recording.dto;
 import java.time.Instant;
 import java.util.UUID;
 
+import com.kriyanshtech.bodycam.recording.entity.RecordingRetentionTier;
 import com.kriyanshtech.bodycam.recording.entity.RecordingTranscriptStatus;
 
 public record RecordingResponse(
@@ -16,6 +17,10 @@ public record RecordingResponse(
         String playbackUrl,
         Integer durationSeconds,
         Instant createdAt,
+        RecordingRetentionTier retentionTier,
+        Instant archiveAfter,
+        Instant archivedAt,
+        Instant deleteAfter,
         RecordingMetadataResponse metadata,
         RecordingTranscriptStatus transcriptStatus
 ) {

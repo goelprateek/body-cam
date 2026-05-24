@@ -6,6 +6,7 @@ import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
+import io.minio.RemoveObjectArgs;
 import io.minio.http.Method;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -130,6 +131,35 @@ public class ObjectStorageService {
                     exception
             );
             throw new IllegalStateException("Failed to download recording segment", exception);
+        }
+    }
+
+    public void delete(String objectKey) {
+        try {
+            log.info(
+                    "Deleting recording object from bucket={} key={}",
+                    appProperties.storage().bucket(),
+                    objectKey
+            );
+            internalMinioClient.removeObject(
+                    RemoveObjectArgs.builder()
+                            .bucket(appProperties.storage().bucket())
+                            .object(objectKey)
+                            .build()
+            );
+            log.info(
+                    "Deleted recording object from bucket={} key={}",
+                    appProperties.storage().bucket(),
+                    objectKey
+            );
+        } catch (Exception exception) {
+            log.error(
+                    "Failed to delete recording object from bucket={} key={}",
+                    appProperties.storage().bucket(),
+                    objectKey,
+                    exception
+            );
+            throw new IllegalStateException("Failed to delete recording segment", exception);
         }
     }
 

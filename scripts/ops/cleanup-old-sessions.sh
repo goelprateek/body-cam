@@ -9,7 +9,7 @@ backend_env_file="${BACKEND_ENV_FILE:-backend/.env.prod}"
 compose_file="${repo_root}/infra/docker-compose.prod.yml"
 sql_cleanup_file="${repo_root}/scripts/db/cleanup-old-sessions.sql"
 private_network_name="${PRIVATE_NETWORK_NAME:-bodycam_private}"
-retention_days="${RETENTION_DAYS:-30}"
+retention_days="${RETENTION_DAYS:-395}"
 batch_size="${BATCH_SIZE:-200}"
 apply_changes="false"
 

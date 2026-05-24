@@ -42,5 +42,26 @@ public interface RecordingAssetRepository extends JpaRepository<RecordingAsset, 
     @Query("SELECT r FROM RecordingAsset r WHERE r.idempotencyKey = :idempotencyKey AND r.active = true")
     Optional<RecordingAsset> findActiveByIdempotencyKey(@Param("idempotencyKey") String idempotencyKey);
 
+    @EntityGraph(attributePaths = { "session", "metadata", "transcript" })
+    @Query("""
+            SELECT r
+            FROM RecordingAsset r
+            WHERE r.active = true
+              AND r.retentionTier = com.kriyanshtech.bodycam.recording.entity.RecordingRetentionTier.ACTIVE
+              AND r.archivedAt IS NULL
+              AND r.archiveAfter <= :cutoff
+            ORDER BY r.archiveAfter ASC, r.id ASC
+            """)
+    List<RecordingAsset> findEligibleForArchival(@Param("cutoff") Instant cutoff);
+
+    @EntityGraph(attributePaths = { "session", "metadata", "transcript" })
+    @Query("""
+            SELECT r
+            FROM RecordingAsset r
+            WHERE r.deleteAfter <= :cutoff
+            ORDER BY r.deleteAfter ASC, r.id ASC
+            """)
+    List<RecordingAsset> findEligibleForPurge(@Param("cutoff") Instant cutoff);
+
     Optional<RecordingAsset> findById(UUID id);
 }

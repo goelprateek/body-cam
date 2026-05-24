@@ -49,6 +49,7 @@ public class RecordingService {
     private final RecordingMetadataRepository recordingMetadataRepository;
     private final LiveSessionRepository liveSessionRepository;
     private final ObjectStorageService objectStorageService;
+    private final RecordingRetentionService recordingRetentionService;
     private final CreatedAtUuidCursorCodec cursorCodec;
     private final ObjectMapper objectMapper;
 
@@ -57,11 +58,13 @@ public class RecordingService {
             RecordingMetadataRepository recordingMetadataRepository,
             LiveSessionRepository liveSessionRepository,
             ObjectStorageService objectStorageService,
+            RecordingRetentionService recordingRetentionService,
             CreatedAtUuidCursorCodec cursorCodec, ObjectMapper objectMapper) {
         this.recordingAssetRepository = recordingAssetRepository;
         this.recordingMetadataRepository = recordingMetadataRepository;
         this.liveSessionRepository = liveSessionRepository;
         this.objectStorageService = objectStorageService;
+        this.recordingRetentionService = recordingRetentionService;
         this.cursorCodec = cursorCodec;
         this.objectMapper = objectMapper;
     }
@@ -290,7 +293,9 @@ public class RecordingService {
         recordingAsset.setDurationSeconds(durationSeconds);
         recordingAsset.setActive(true);
         recordingAsset.setDeactivatedAt(null);
-        recordingAsset.setCreatedAt(Instant.now());
+        Instant createdAt = Instant.now();
+        recordingAsset.setCreatedAt(createdAt);
+        recordingRetentionService.applyPolicyForNewRecording(recordingAsset, createdAt);
         RecordingAsset savedRecording = recordingAssetRepository.save(recordingAsset);
         log.info(
                 "Saved recording asset id={} sessionId={} objectKey={} durationSeconds={} idempotencyKey={}",
@@ -389,6 +394,10 @@ public class RecordingService {
                 presignedPlaybackUrl(asset),
                 asset.getDurationSeconds(),
                 asset.getCreatedAt(),
+                asset.getRetentionTier(),
+                asset.getArchiveAfter(),
+                asset.getArchivedAt(),
+                asset.getDeleteAfter(),
                 mapMetadata(asset.getMetadata()),
                 asset.getTranscript() == null ? null : asset.getTranscript().getStatus());
     }
