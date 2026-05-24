@@ -38,6 +38,18 @@ Package structure is feature-oriented to keep the MVP simple and easy to evolve.
 - Current Android uploads can include `capturedAt`, `cameraFacing`, and best-effort location fields.
 - The metadata model is designed to grow cleanly into thermal or other sensor capture through typed thermal columns plus flexible `sensorPayload` JSON.
 
+## Recording Retention Policy
+
+- New recordings stay in the `ACTIVE` retention tier for at least `30` days by default.
+- After that minimum active window, the backend retention scheduler marks them as `ARCHIVED`.
+- Archived recordings remain retained for `365` more days by default, then the backend purges the object from MinIO and deletes the `recording_asset` row with dependent metadata and transcript rows.
+- The current implementation is backend-enforced lifecycle state, not a separate cold-storage bucket, so archived recordings remain addressable through the same playback path until purge time.
+- Override the policy with:
+  `APP_RECORDING_RETENTION_ENABLED`
+  `APP_RECORDING_RETENTION_MINIMUM_ACTIVE_DAYS`
+  `APP_RECORDING_RETENTION_ARCHIVED_RETENTION_DAYS`
+  `APP_RECORDING_RETENTION_SCHEDULER_DELAY_MS`
+
 ## Transcript Runtime
 
 - Transcript generation now uses a pluggable engine boundary selected by `APP_TRANSCRIPT_ENGINE`.

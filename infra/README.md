@@ -38,9 +38,10 @@ Production runs:
 
 Production cleanup:
 
-- use `scripts/ops/cleanup-old-sessions.sh` on the production host to remove old ended sessions together with their recording metadata and MinIO objects
-- the script defaults to a dry run: `scripts/ops/cleanup-old-sessions.sh --days 30`
-- apply the deletion only after reviewing the summary: `scripts/ops/cleanup-old-sessions.sh --days 30 --apply`
+- the backend now enforces recording retention by default: recordings stay active for `30` days, then remain archived for `365` more days before purge
+- use `scripts/ops/cleanup-old-sessions.sh` only for manual exceptional cleanup on the production host when you intentionally want to remove ended sessions outside the normal backend lifecycle
+- the script defaults to a dry run: `scripts/ops/cleanup-old-sessions.sh --days 395`
+- apply the deletion only after reviewing the summary: `scripts/ops/cleanup-old-sessions.sh --days 395 --apply`
 - cleanup removes:
 - `live_session` rows whose status is `ENDED` and whose `ended_at` or fallback `created_at` is older than the requested retention window
 - dependent `recording_asset`, `recording_metadata`, `recording_transcript`, `recording_transcript_segment`, `session_recording_export`, and `session_invite` rows

@@ -2,6 +2,8 @@ package com.kriyanshtech.bodycam.recording.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
@@ -39,6 +41,19 @@ public class RecordingAsset {
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
+
+    @Column(name = "archive_after", nullable = false)
+    private Instant archiveAfter;
+
+    @Column(name = "archived_at")
+    private Instant archivedAt;
+
+    @Column(name = "delete_after", nullable = false)
+    private Instant deleteAfter;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "retention_tier", nullable = false, length = 32)
+    private RecordingRetentionTier retentionTier = RecordingRetentionTier.ACTIVE;
 
     @Column(name = "is_active", nullable = false)
     private boolean active = true;
@@ -106,6 +121,38 @@ public class RecordingAsset {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public Instant getArchiveAfter() {
+        return archiveAfter;
+    }
+
+    public void setArchiveAfter(Instant archiveAfter) {
+        this.archiveAfter = archiveAfter;
+    }
+
+    public Instant getArchivedAt() {
+        return archivedAt;
+    }
+
+    public void setArchivedAt(Instant archivedAt) {
+        this.archivedAt = archivedAt;
+    }
+
+    public Instant getDeleteAfter() {
+        return deleteAfter;
+    }
+
+    public void setDeleteAfter(Instant deleteAfter) {
+        this.deleteAfter = deleteAfter;
+    }
+
+    public RecordingRetentionTier getRetentionTier() {
+        return retentionTier;
+    }
+
+    public void setRetentionTier(RecordingRetentionTier retentionTier) {
+        this.retentionTier = retentionTier;
     }
 
     public boolean isActive() {

@@ -7,6 +7,7 @@ public record AppProperties(
         Jwt jwt,
         LiveKit livekit,
         Storage storage,
+        RecordingRetention recordingRetention,
         Transcript transcript
 ) {
 
@@ -32,6 +33,14 @@ public record AppProperties(
             String bucket,
             String accessKey,
             String secretKey
+    ) {
+    }
+
+    public record RecordingRetention(
+            boolean enabled,
+            int minimumActiveDays,
+            int archivedRetentionDays,
+            long schedulerDelayMs
     ) {
     }
 

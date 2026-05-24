@@ -147,6 +147,7 @@ Phase status:
 | 7.3 Session integrity states and recovery UX | `Implemented` first slice | Timeline now returns `COMPLETE`, `PROCESSING_UPLOADS`, `PARTIAL`, and `HAS_GAPS`. Richer recovery UX is still future work. |
 | 7.4 Smaller Android recording segments | `Implemented` | Android recording segments now roll every `10s`. |
 | 7.5 Richer session transcript review and search | `Implemented` | Backend session search, timestamp jump, active transcript highlighting, low-confidence indicators, failed-interval review, and selective retry are implemented. |
+| 7.6 Recording retention lifecycle | `Implemented` first slice | Backend retention now keeps recordings active for `30` days, marks them archived for `365` additional days, and then purges stored objects plus dependent recording rows. |
 
 Success Criteria:
 - transcript generation returns quickly and completes in the background

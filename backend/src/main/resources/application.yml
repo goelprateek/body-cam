@@ -69,6 +69,11 @@ app:
     bucket: ${MINIO_BUCKET:recordings}
     access-key: ${MINIO_ACCESS_KEY:minioadmin}
     secret-key: ${MINIO_SECRET_KEY:minioadmin}
+  recording-retention:
+    enabled: ${APP_RECORDING_RETENTION_ENABLED:true}
+    minimum-active-days: ${APP_RECORDING_RETENTION_MINIMUM_ACTIVE_DAYS:30}
+    archived-retention-days: ${APP_RECORDING_RETENTION_ARCHIVED_RETENTION_DAYS:365}
+    scheduler-delay-ms: ${APP_RECORDING_RETENTION_SCHEDULER_DELAY_MS:21600000}
   transcript:
     enabled: ${APP_TRANSCRIPT_ENABLED:true}
     engine: ${APP_TRANSCRIPT_ENGINE:vosk}
