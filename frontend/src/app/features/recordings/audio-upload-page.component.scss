@@ -1,0 +1,301 @@
+.audio-upload-page {
+  display: block;
+  padding: 24px;
+}
+
+.upload-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 24px;
+}
+
+.upload-hero {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  align-items: flex-start;
+}
+
+.upload-copy h2 {
+  margin: 8px 0 10px;
+  font-size: clamp(1.8rem, 3vw, 2.5rem);
+}
+
+.upload-kicker {
+  display: inline-flex;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(16, 108, 95, 0.12);
+  color: #0f766e;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 700;
+}
+
+.upload-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.9fr);
+  gap: 24px;
+}
+
+.upload-form-panel,
+.upload-summary-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 24px;
+  border-radius: 24px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(247, 250, 252, 0.94)),
+    radial-gradient(circle at top right, rgba(255, 190, 92, 0.16), transparent 40%);
+  box-shadow: 0 18px 45px rgba(15, 23, 42, 0.08);
+}
+
+.panel-head strong {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 1rem;
+}
+
+.upload-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.upload-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.95rem;
+  color: #1f2937;
+}
+
+.upload-field span {
+  font-weight: 700;
+}
+
+.upload-field input {
+  width: 100%;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 14px;
+  padding: 13px 14px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #0f172a;
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.upload-field input:focus {
+  border-color: rgba(13, 148, 136, 0.9);
+  box-shadow: 0 0 0 4px rgba(45, 212, 191, 0.16);
+}
+
+.upload-dropzone {
+  position: relative;
+  display: block;
+  border: 1px dashed rgba(13, 148, 136, 0.5);
+  border-radius: 22px;
+  padding: 28px 22px;
+  background:
+    linear-gradient(180deg, rgba(240, 253, 250, 0.92), rgba(255, 255, 255, 0.96)),
+    radial-gradient(circle at top left, rgba(45, 212, 191, 0.16), transparent 38%);
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.upload-dropzone input[type='file'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.upload-dropzone-ready {
+  border-style: solid;
+}
+
+.upload-dropzone-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.upload-dropzone-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 18px;
+  background: rgba(13, 148, 136, 0.14);
+  color: #0f766e;
+}
+
+.upload-options {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.toggle-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 12px;
+  align-items: start;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: rgba(248, 250, 252, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.toggle-row input {
+  margin-top: 4px;
+  width: 18px;
+  height: 18px;
+  accent-color: #0f766e;
+}
+
+.toggle-row strong {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.toggle-row-disabled {
+  opacity: 0.6;
+}
+
+.upload-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.summary-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.summary-card {
+  padding: 18px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.summary-card strong {
+  display: block;
+  margin: 4px 0 8px;
+  font-size: 1rem;
+}
+
+.summary-card p {
+  margin: 0;
+  color: #475569;
+  line-height: 1.5;
+}
+
+.summary-card-accent {
+  background: linear-gradient(135deg, rgba(15, 118, 110, 0.12), rgba(255, 255, 255, 0.92));
+}
+
+.summary-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.summary-metadata {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.summary-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.04);
+  color: #334155;
+}
+
+@media (max-width: 980px) {
+  .upload-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .upload-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .audio-upload-page {
+    padding: 16px;
+  }
+
+  .upload-shell,
+  .upload-form-panel,
+  .upload-summary-panel {
+    padding: 18px;
+  }
+
+  .upload-hero {
+    flex-direction: column;
+  }
+}
+
+:host-context(.dark-theme) .upload-form-panel,
+:host-context(.dark-theme) .upload-summary-panel {
+  border-color: rgba(148, 163, 184, 0.18);
+  background:
+    linear-gradient(180deg, rgba(15, 23, 42, 0.94), rgba(30, 41, 59, 0.94)),
+    radial-gradient(circle at top right, rgba(20, 184, 166, 0.12), transparent 42%);
+  box-shadow: 0 18px 45px rgba(2, 6, 23, 0.32);
+}
+
+:host-context(.dark-theme) .upload-copy h2,
+:host-context(.dark-theme) .panel-head strong,
+:host-context(.dark-theme) .upload-field,
+:host-context(.dark-theme) .toggle-row strong,
+:host-context(.dark-theme) .summary-card strong,
+:host-context(.dark-theme) .summary-pill {
+  color: #e2e8f0;
+}
+
+:host-context(.dark-theme) .upload-field input {
+  background: rgba(15, 23, 42, 0.88);
+  border-color: rgba(71, 85, 105, 0.8);
+  color: #f8fafc;
+}
+
+:host-context(.dark-theme) .upload-dropzone {
+  background:
+    linear-gradient(180deg, rgba(15, 23, 42, 0.96), rgba(30, 41, 59, 0.95)),
+    radial-gradient(circle at top left, rgba(45, 212, 191, 0.1), transparent 36%);
+}
+
+:host-context(.dark-theme) .toggle-row,
+:host-context(.dark-theme) .summary-card,
+:host-context(.dark-theme) .summary-pill {
+  background: rgba(15, 23, 42, 0.7);
+  border-color: rgba(71, 85, 105, 0.5);
+}
+
+:host-context(.dark-theme) .summary-card p {
+  color: #cbd5e1;
+}
