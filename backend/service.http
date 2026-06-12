@@ -17,6 +17,7 @@
 @sessionId = 6f0653b9-6212-441c-b8d7-09c69ee67116
 @recordingId = 33333333-3333-3333-3333-333333333333
 @recordingFile = C:/tmp/sample.mp4
+@audioFile = C:/tmp/sample.wav
 
 ### =========================
 ### Auth
@@ -176,6 +177,27 @@ Content-Type: video/mp4
 
 < {{recordingFile}}
 --BodyCamUpload--
+
+###
+
+POST {{baseUrl}}/api/recordings/upload-audio
+Authorization: Bearer {{authToken}}
+Content-Type: multipart/form-data; boundary=BodyCamAudioUpload
+
+--BodyCamAudioUpload
+Content-Disposition: form-data; name="sessionId"
+
+{{sessionId}}
+--BodyCamAudioUpload
+Content-Disposition: form-data; name="durationSeconds"
+
+25
+--BodyCamAudioUpload
+Content-Disposition: form-data; name="file"; filename="sample.wav"
+Content-Type: audio/wav
+
+< {{audioFile}}
+--BodyCamAudioUpload--
 
 ###
 ### =========================
