@@ -24,6 +24,7 @@ Package structure is feature-oriented to keep the MVP simple and easy to evolve.
 ## Recording Upload Size
 
 - Recording uploads currently use Spring multipart handling at `POST /api/recordings/upload`, with the Android app posting the finalized file to the backend first.
+- Transcript-only audio uploads use the same multipart handling at `POST /api/recordings/upload-audio`.
 - The backend now defaults to a `512MB` upload cap via `APP_RECORDING_MAX_UPLOAD_SIZE`.
 - Increase `APP_RECORDING_MAX_UPLOAD_SIZE` if field devices upload larger finalized segments.
 - Keep the frontend proxy aligned by setting `NGINX_CLIENT_MAX_BODY_SIZE` to the same ceiling, for example `512m`.
@@ -35,6 +36,8 @@ Package structure is feature-oriented to keep the MVP simple and easy to evolve.
 - The multipart upload endpoint accepts an optional JSON `metadata` part alongside `sessionId`, `durationSeconds`, and `file`.
 - Android uploads should send the `metadata` part as `application/json`.
 - The multipart upload path now rejects uploads that omit `segmentSequence`, `sessionElapsedStartMs`, or `sessionElapsedEndMs`, because timeline playback and review depend on them.
+- The audio-only upload path accepts the same multipart shape but requires the `file` to be an audio type such as `mp3`, `wav`, `m4a`, `aac`, `webm`, `ogg`, `opus`, or `flac`.
+- Audio uploads are stored in MinIO under `sessions/<sessionId>/audio/...` and still create a `recording_asset` row, so the existing `POST /api/recordings/{id}/transcript/generate` flow can be used without any extra storage handoff.
 - Current Android uploads can include `capturedAt`, `cameraFacing`, and best-effort location fields.
 - The metadata model is designed to grow cleanly into thermal or other sensor capture through typed thermal columns plus flexible `sensorPayload` JSON.
 
@@ -107,3 +110,4 @@ Package structure is feature-oriented to keep the MVP simple and easy to evolve.
 - `POST /api/recordings/{id}/transcript/generate`
 - `POST /api/recordings`
 - `POST /api/recordings/upload`
+- `POST /api/recordings/upload-audio`

@@ -1,0 +1,175 @@
+<section class="audio-upload-page">
+  <mat-card class="panel upload-shell glass-panel" appearance="outlined">
+    <div class="upload-hero">
+      <div class="upload-copy">
+        <span class="upload-kicker">Transcript Intake</span>
+        <h2>Upload Audio Into The Recordings Archive</h2>
+        <p class="subtle-text">
+          Create a temporary session, store the audio in MinIO through the backend, then jump straight into recordings review.
+        </p>
+      </div>
+
+      <div class="upload-hero-actions">
+        <a mat-stroked-button routerLink="/recordings" class="premium-btn premium-btn-secondary">
+          <mat-icon>video_library</mat-icon>
+          Back To Recordings
+        </a>
+      </div>
+    </div>
+
+    @if (isSubmitting() || isResolvingDuration()) {
+      <mat-progress-bar mode="indeterminate" class="premium-progress"></mat-progress-bar>
+    }
+
+    @if (pageError()) {
+      <div class="notice notice-error">{{ pageError() }}</div>
+    }
+
+    <div class="upload-layout">
+      <section class="upload-form-panel">
+        <div class="panel-head">
+          <div>
+            <strong>Audio Upload Details</strong>
+            <p class="subtle-text">These values are used to open the session and label the archived recording.</p>
+          </div>
+        </div>
+
+        <div class="upload-form-grid">
+          <label class="upload-field">
+            <span>Worker Name</span>
+            <input
+              type="text"
+              [value]="workerName()"
+              (input)="updateWorkerName(($any($event.target)).value)"
+              placeholder="Audio Transcript Intake"
+            />
+          </label>
+
+          <label class="upload-field">
+            <span>Reference Number</span>
+            <input
+              type="text"
+              [value]="referenceNumber()"
+              (input)="updateReferenceNumber(($any($event.target)).value)"
+              placeholder="AUD-20260613-1215"
+            />
+          </label>
+        </div>
+
+        <label class="upload-dropzone" [class.upload-dropzone-ready]="selectedFile()">
+          <input type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.webm,.ogg,.opus,.flac" (change)="onFileSelected($event)" />
+          <div class="upload-dropzone-copy">
+            <div class="upload-dropzone-icon">
+              <mat-icon>{{ selectedFile() ? 'audiotrack' : 'cloud_upload' }}</mat-icon>
+            </div>
+            <strong>{{ selectedFileName() || 'Choose an audio file' }}</strong>
+            <span class="subtle-text">
+              Supported examples: MP3, WAV, M4A, AAC, WEBM, OGG, OPUS, FLAC
+            </span>
+          </div>
+        </label>
+
+        <div class="upload-options">
+          <label class="toggle-row">
+            <input
+              type="checkbox"
+              [checked]="shouldGenerateTranscript()"
+              (change)="setGenerateTranscript(($any($event.target)).checked)"
+            />
+            <div>
+              <strong>Start transcript generation after upload</strong>
+              <span class="subtle-text">Uses the backend’s default transcript engine immediately after the file lands.</span>
+            </div>
+          </label>
+
+          <label class="toggle-row" [class.toggle-row-disabled]="!shouldGenerateTranscript()">
+            <input
+              type="checkbox"
+              [checked]="shouldOpenTranscriptReview()"
+              [disabled]="!shouldGenerateTranscript()"
+              (change)="setOpenTranscriptReview(($any($event.target)).checked)"
+            />
+            <div>
+              <strong>Open transcript review after upload</strong>
+              <span class="subtle-text">Takes you directly into the session review screen in Recordings.</span>
+            </div>
+          </label>
+        </div>
+
+        <div class="upload-actions">
+          <button
+            mat-flat-button
+            type="button"
+            class="premium-btn"
+            (click)="submit()"
+            [disabled]="isSubmitting() || isResolvingDuration() || !selectedFile()"
+          >
+            <mat-icon>upload_file</mat-icon>
+            {{ isSubmitting() ? 'Uploading...' : 'Upload Audio' }}
+          </button>
+        </div>
+      </section>
+
+      <aside class="upload-summary-panel">
+        <div class="panel-head">
+          <div>
+            <strong>What Happens</strong>
+            <p class="subtle-text">The frontend prepares the archive flow for you.</p>
+          </div>
+        </div>
+
+        <div class="summary-stack">
+          <article class="summary-card">
+            <span class="summary-step">01</span>
+            <strong>Create session</strong>
+            <p>A backend session is created with your worker name and reference number.</p>
+          </article>
+
+          <article class="summary-card">
+            <span class="summary-step">02</span>
+            <strong>Upload audio</strong>
+            <p>The selected file is sent to the audio-only upload endpoint and stored in MinIO.</p>
+          </article>
+
+          <article class="summary-card">
+            <span class="summary-step">03</span>
+            <strong>Close live session</strong>
+            <p>The temporary session is ended so it stays in the archive instead of Active Sessions.</p>
+          </article>
+
+          <article class="summary-card summary-card-accent">
+            <span class="summary-step">04</span>
+            <strong>Review transcript status</strong>
+            <p>
+              @if (shouldGenerateTranscript()) {
+                Transcript generation starts immediately and you can continue inside Recordings.
+              } @else {
+                The archived session appears in Recordings, and transcript generation can be started later.
+              }
+            </p>
+          </article>
+        </div>
+
+        <div class="summary-metadata">
+          <div class="summary-pill">
+            <mat-icon>schedule</mat-icon>
+            <span>
+              @if (isResolvingDuration()) {
+                Reading duration...
+              } @else if (detectedDurationSeconds() != null) {
+                {{ detectedDurationSeconds() }} sec detected
+              } @else {
+                Duration will be optional if metadata is unavailable
+              }
+            </span>
+          </div>
+
+          <div class="summary-pill">
+            <mat-icon>inventory_2</mat-icon>
+            <span>{{ selectedFileName() || 'No file selected yet' }}</span>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </mat-card>
+</section>

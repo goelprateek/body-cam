@@ -44,6 +44,12 @@ import { LayoutService } from '@shared/services/layout.service';
             <span class="nav-label">Recordings</span>
           }
         </a>
+        <a class="nav-item" routerLink="/recordings/audio-upload" routerLinkActive="active-nav" matTooltip="Audio Upload" matTooltipPosition="right" [matTooltipDisabled]="layout.sidebarExpanded()" (click)="onNavItemClick()">
+          <mat-icon class="nav-icon">audio_file</mat-icon>
+          @if (layout.sidebarExpanded()) {
+            <span class="nav-label">Audio Upload</span>
+          }
+        </a>
 
       </nav>
 

@@ -93,6 +93,25 @@ public class RecordingController {
         return ResponseEntity.ok(recordingService.uploadRecording(sessionId, durationSeconds, metadata, file));
     }
 
+    @PostMapping(path = "/upload-audio", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<RecordingResponse> uploadAudioRecording(
+            @RequestParam("sessionId") String sessionIdValue,
+            @RequestParam(value = "durationSeconds", required = false) String durationSecondsValue,
+            @RequestParam(value = "metadata", required = false) String metadataJson,
+            @RequestParam("file") MultipartFile file) {
+        UUID sessionId = parseSessionId(sessionIdValue);
+        Integer durationSeconds = parseDurationSeconds(durationSecondsValue);
+        log.info(
+                "Received audio upload request sessionId={} durationSeconds={} originalFilename={} sizeBytes={} metadataPartPresent={}",
+                sessionId,
+                durationSeconds,
+                file.getOriginalFilename(),
+                file.getSize(),
+                metadataJson != null && !metadataJson.isBlank());
+        RecordingMetadataRequest metadata = parseMetadata(metadataJson);
+        return ResponseEntity.ok(recordingService.uploadAudioRecording(sessionId, durationSeconds, metadata, file));
+    }
+
     private UUID parseSessionId(String sessionIdValue) {
         String normalized = normalizePartValue(sessionIdValue);
         if (normalized == null) {

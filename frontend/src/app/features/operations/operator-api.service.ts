@@ -298,6 +298,25 @@ export class OperatorApiService {
     );
   }
 
+  async uploadAudioRecording(
+    sessionId: string,
+    file: File,
+    durationSeconds: number | null
+  ): Promise<RecordingResponse> {
+    const formData = new FormData();
+    formData.append('sessionId', sessionId);
+    if (durationSeconds != null && durationSeconds > 0) {
+      formData.append('durationSeconds', String(durationSeconds));
+    }
+    formData.append('file', file, file.name);
+
+    return firstValueFrom(
+      this.http.post<RecordingResponse>(this.url('/recordings/upload-audio'), formData, {
+        headers: this.authHeaders()
+      })
+    );
+  }
+
   async createJoinToken(
     sessionId: string,
     participantName: string

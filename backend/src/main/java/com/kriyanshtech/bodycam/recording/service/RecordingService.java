@@ -32,9 +32,12 @@ import com.kriyanshtech.bodycam.session.repository.LiveSessionRepository;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.data.domain.PageRequest;
@@ -43,6 +46,29 @@ import org.springframework.data.domain.PageRequest;
 public class RecordingService {
     private static final int PLAYBACK_URL_EXPIRY_SECONDS = 300;
     private static final long TIMELINE_GAP_THRESHOLD_MS = 1_500L;
+    private static final Set<String> SUPPORTED_AUDIO_CONTENT_TYPES = Set.of(
+            "audio/mpeg",
+            "audio/mp3",
+            "audio/mp4",
+            "audio/x-m4a",
+            "audio/aac",
+            "audio/wav",
+            "audio/x-wav",
+            "audio/wave",
+            "audio/webm",
+            "audio/ogg",
+            "audio/opus",
+            "audio/flac",
+            "audio/x-flac");
+    private static final Set<String> SUPPORTED_AUDIO_EXTENSIONS = Set.of(
+            ".mp3",
+            ".m4a",
+            ".aac",
+            ".wav",
+            ".webm",
+            ".ogg",
+            ".opus",
+            ".flac");
     private static final Logger log = LoggerFactory.getLogger(RecordingService.class);
 
     private final RecordingAssetRepository recordingAssetRepository;
@@ -103,14 +129,16 @@ public class RecordingService {
         List<RecordingAsset> recordings = recordingAssetRepository.findAllActiveByOrderByCreatedAtDesc();
         Map<UUID, List<RecordingAsset>> recordingsBySessionId = new HashMap<>();
         for (RecordingAsset recording : recordings) {
-            recordingsBySessionId.computeIfAbsent(recording.getSession().getId(), _unused -> new ArrayList<>()).add(recording);
+            recordingsBySessionId.computeIfAbsent(recording.getSession().getId(), _unused -> new ArrayList<>())
+                    .add(recording);
         }
 
         List<RecordingArchiveSessionResponse> summaries = recordingsBySessionId.entrySet().stream()
                 .map(entry -> mapArchiveSession(entry.getKey(), entry.getValue()))
                 .sorted((left, right) -> right.latestCreatedAt().compareTo(left.latestCreatedAt()))
                 .toList();
-        log.info("Listed {} recording archive session summaries from {} active recordings", summaries.size(), recordings.size());
+        log.info("Listed {} recording archive session summaries from {} active recordings", summaries.size(),
+                recordings.size());
         return summaries;
     }
 
@@ -261,6 +289,62 @@ public class RecordingService {
                 metadata);
     }
 
+    @Transactional
+    public RecordingResponse uploadAudioRecording(
+            UUID sessionId,
+            Integer durationSeconds,
+            RecordingMetadataRequest metadata,
+            MultipartFile file) {
+        LiveSession session = liveSessionRepository.findById(sessionId)
+                .orElseThrow(() -> new NotFoundException("Session not found: " + sessionId));
+
+        if (file.isEmpty()) {
+            throw new IllegalArgumentException("Audio file is required");
+        }
+        if (metadata != null) {
+            validateUploadMetadata(metadata);
+        }
+        validateAudioUpload(file);
+
+        String idempotencyKey = buildIdempotencyKey(sessionId, metadata);
+        if (idempotencyKey != null) {
+            RecordingAsset existingRecording = recordingAssetRepository.findActiveByIdempotencyKey(idempotencyKey)
+                    .orElse(null);
+            if (existingRecording != null) {
+                log.info(
+                        "Reusing existing audio recording for duplicate upload sessionId={} idempotencyKey={} recordingId={} objectKey={}",
+                        sessionId,
+                        idempotencyKey,
+                        existingRecording.getId(),
+                        existingRecording.getObjectKey());
+                return map(existingRecording);
+            }
+        }
+
+        String extension = extensionFor(file.getOriginalFilename(), file.getContentType());
+        String objectKey = "sessions/%s/audio/%s%s".formatted(sessionId, UUID.randomUUID(), extension);
+        log.info(
+                "Uploading audio recording for sessionId={} originalFilename={} sizeBytes={} contentType={} durationSeconds={} metadataPresent={} objectKey={} idempotencyKey={}",
+                sessionId,
+                file.getOriginalFilename(),
+                file.getSize(),
+                file.getContentType(),
+                durationSeconds,
+                metadata != null,
+                objectKey,
+                idempotencyKey);
+
+        uploadObject(sessionId, objectKey, file, "audio clip");
+
+        return saveRecording(
+                session,
+                objectKey,
+                idempotencyKey,
+                null,
+                durationSeconds,
+                metadata);
+    }
+
     private void validateUploadMetadata(RecordingMetadataRequest metadata) {
         if (metadata == null) {
             throw new IllegalArgumentException(
@@ -275,6 +359,38 @@ public class RecordingService {
         if (metadata.sessionElapsedEndMs() == null) {
             throw new IllegalArgumentException("Recording upload metadata sessionElapsedEndMs is required");
         }
+    }
+
+    private void validateAudioUpload(MultipartFile file) {
+        String contentType = normalizedContentType(file.getContentType());
+        if (contentType != null && SUPPORTED_AUDIO_CONTENT_TYPES.contains(contentType)) {
+            return;
+        }
+
+        String extension = normalizedExtension(file.getOriginalFilename());
+        if (extension != null && SUPPORTED_AUDIO_EXTENSIONS.contains(extension)) {
+            return;
+        }
+
+        throw new IllegalArgumentException(
+                "Audio upload only accepts supported audio files such as mp3, wav, m4a, aac, webm, ogg, opus, or flac");
+    }
+
+    private void uploadObject(UUID sessionId, String objectKey, MultipartFile file, String assetLabel) {
+        try (var inputStream = file.getInputStream()) {
+            objectStorageService.upload(
+                    objectKey,
+                    inputStream,
+                    file.getSize(),
+                    file.getContentType() == null ? "application/octet-stream" : file.getContentType());
+        } catch (IOException exception) {
+            log.error("Failed to read uploaded {} stream for sessionId={} objectKey={}", assetLabel, sessionId,
+                    objectKey,
+                    exception);
+            throw new IllegalStateException("Failed to read " + assetLabel, exception);
+        }
+
+        log.info("Uploaded {} content for sessionId={} objectKey={}", assetLabel, sessionId, objectKey);
     }
 
     private RecordingResponse saveRecording(
@@ -376,10 +492,53 @@ public class RecordingService {
                 return filename.substring(dotIndex);
             }
         }
-        if (contentType != null && contentType.equalsIgnoreCase("video/mp4")) {
+        String normalizedContentType = normalizedContentType(contentType);
+        if ("video/mp4".equals(normalizedContentType)) {
             return ".mp4";
         }
+        if ("audio/mpeg".equals(normalizedContentType) || "audio/mp3".equals(normalizedContentType)) {
+            return ".mp3";
+        }
+        if ("audio/mp4".equals(normalizedContentType) || "audio/x-m4a".equals(normalizedContentType)) {
+            return ".m4a";
+        }
+        if ("audio/aac".equals(normalizedContentType)) {
+            return ".aac";
+        }
+        if (Arrays.asList("audio/wav", "audio/x-wav", "audio/wave").contains(normalizedContentType)) {
+            return ".wav";
+        }
+        if ("audio/webm".equals(normalizedContentType)) {
+            return ".webm";
+        }
+        if ("audio/ogg".equals(normalizedContentType)) {
+            return ".ogg";
+        }
+        if ("audio/opus".equals(normalizedContentType)) {
+            return ".opus";
+        }
+        if ("audio/flac".equals(normalizedContentType) || "audio/x-flac".equals(normalizedContentType)) {
+            return ".flac";
+        }
         return ".bin";
+    }
+
+    private String normalizedContentType(String contentType) {
+        if (contentType == null || contentType.isBlank()) {
+            return null;
+        }
+        return contentType.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private String normalizedExtension(String filename) {
+        if (filename == null || filename.isBlank()) {
+            return null;
+        }
+        int dotIndex = filename.lastIndexOf('.');
+        if (dotIndex < 0 || dotIndex == filename.length() - 1) {
+            return null;
+        }
+        return filename.substring(dotIndex).toLowerCase(Locale.ROOT);
     }
 
     private RecordingResponse map(RecordingAsset asset) {
@@ -422,8 +581,10 @@ public class RecordingService {
                 latestRecording.getCreatedAt(),
                 latestFirstRecordings.size(),
                 approxDurationSeconds,
-                latestMetadata == null || latestMetadata.getLatitude() == null ? null : latestMetadata.getLatitude().toPlainString(),
-                latestMetadata == null || latestMetadata.getLongitude() == null ? null : latestMetadata.getLongitude().toPlainString(),
+                latestMetadata == null || latestMetadata.getLatitude() == null ? null
+                        : latestMetadata.getLatitude().toPlainString(),
+                latestMetadata == null || latestMetadata.getLongitude() == null ? null
+                        : latestMetadata.getLongitude().toPlainString(),
                 resolvePreviewPlaybackUrl(timelineOrderedRecordings),
                 resolveSessionTranscriptStatus(latestFirstRecordings));
     }
