@@ -78,6 +78,22 @@ public class FasterWhisperRecordingTranscriptEngine implements RecordingTranscri
         }
     }
 
+
+    @Override
+    public RecordingTranscriptGenerationResult generateAudio(Path sourceAudioPath, UUID recordingId, UUID transcriptId)
+            throws Exception {
+        AppProperties.FasterWhisper config = requiredConfig();
+        log.info("Starting audio transcript engine recordingId={} transcriptId={} engine={} endpoint={} model={} task={}",
+                recordingId, transcriptId, ENGINE_NAME, config.url(), config.model(), config.task());
+        try {
+            return transcribe(new ExtractedTranscriptAudio(sourceAudioPath, 0), recordingId, transcriptId, config);
+        } catch (Exception exception) {
+            log.error("Audio transcript engine failed recordingId={} transcriptId={} engine={}",
+                    recordingId, transcriptId, ENGINE_NAME, exception);
+            throw exception;
+        }
+    }
+
     private RecordingTranscriptGenerationResult transcribe(
             ExtractedTranscriptAudio extractedAudio,
             UUID recordingId,

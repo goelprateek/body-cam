@@ -110,7 +110,8 @@ export class AudioUploadPageComponent {
 
     let sessionId: string | null = null;
     let recordingId: string | null = null;
-
+    const generateTranscript = this.shouldGenerateTranscript();
+    const openTranscriptReview = this.shouldOpenTranscriptReview();
     try {
       const session = await this.api.createSession({
         workerName,
@@ -127,12 +128,12 @@ export class AudioUploadPageComponent {
 
       await this.api.endSession(session.id);
 
-      if (this.shouldGenerateTranscript()) {
+      if (generateTranscript) {
         await this.api.generateRecordingTranscript(recording.id, null);
       }
 
       this.snackBar.open(
-        this.shouldGenerateTranscript()
+        generateTranscript
           ? 'Audio uploaded and transcript generation started.'
           : 'Audio uploaded successfully.',
         'Close',
@@ -141,12 +142,12 @@ export class AudioUploadPageComponent {
 
       this.resetForm();
 
-      if (sessionId && this.shouldOpenTranscriptReview()) {
+      if (sessionId && openTranscriptReview) {
         await this.router.navigate(['/recordings', sessionId, 'transcript-review']);
         return;
       }
 
-      if (sessionId && recordingId && this.shouldGenerateTranscript()) {
+      if (sessionId && recordingId && generateTranscript) {
         await this.router.navigate(['/recordings', sessionId, 'transcript-review']);
         return;
       }

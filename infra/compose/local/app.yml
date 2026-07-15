@@ -26,6 +26,8 @@ services:
         condition: service_started
       faster-whisper:
         condition: service_healthy
+      faster-whisper-warmup:
+        condition: service_completed_successfully
       vosk:
         condition: service_healthy
     healthcheck:

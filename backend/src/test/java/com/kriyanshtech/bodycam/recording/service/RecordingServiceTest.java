@@ -3,11 +3,11 @@ package com.kriyanshtech.bodycam.recording.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import java.io.InputStream;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -44,6 +44,9 @@ class RecordingServiceTest {
     private ObjectStorageService objectStorageService;
 
     @Mock
+    private RecordingAudioStorageService recordingAudioStorageService;
+
+    @Mock
     private RecordingRetentionService recordingRetentionService;
 
     @Mock
@@ -63,28 +66,31 @@ class RecordingServiceTest {
                 new byte[] { 1, 2, 3, 4 });
 
         when(liveSessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
+        when(recordingAudioStorageService.storeUploadedAudio(any(UUID.class), any(UUID.class), any()))
+                .thenAnswer(invocation -> {
+                    UUID storageId = invocation.getArgument(1);
+                    return new RecordingAudioUploadResult(
+                            "sessions/%s/audio/raw/%s.wav".formatted(sessionId, storageId),
+                            "sessions/%s/audio/chunks/%s/manifest.json".formatted(sessionId, storageId),
+                            3);
+                });
         when(recordingAssetRepository.save(any(RecordingAsset.class))).thenAnswer(invocation -> invocation.getArgument(0));
         recordingService = new RecordingService(
                 recordingAssetRepository,
                 recordingMetadataRepository,
                 liveSessionRepository,
                 objectStorageService,
+                recordingAudioStorageService,
                 recordingRetentionService,
                 cursorCodec,
                 new ObjectMapper());
 
         var response = recordingService.uploadAudioRecording(sessionId, 25, null, file);
 
-        ArgumentCaptor<String> objectKeyCaptor = ArgumentCaptor.forClass(String.class);
-        verify(objectStorageService).upload(
-                objectKeyCaptor.capture(),
-                any(InputStream.class),
-                any(Long.class),
-                any(String.class));
-        String objectKey = objectKeyCaptor.getValue();
-        assertThat(objectKey).startsWith("sessions/" + sessionId + "/audio/");
-        assertThat(objectKey).endsWith(".wav");
-        assertThat(response.objectKey()).isEqualTo(objectKey);
+        ArgumentCaptor<UUID> storageIdCaptor = ArgumentCaptor.forClass(UUID.class);
+        verify(recordingAudioStorageService).storeUploadedAudio(eq(sessionId), storageIdCaptor.capture(), eq(file));
+        assertThat(response.id()).isEqualTo(storageIdCaptor.getValue());
+        assertThat(response.objectKey()).startsWith("sessions/" + sessionId + "/audio/raw/" + response.id());
     }
 
     @Test
@@ -103,6 +109,7 @@ class RecordingServiceTest {
                 recordingMetadataRepository,
                 liveSessionRepository,
                 objectStorageService,
+                recordingAudioStorageService,
                 recordingRetentionService,
                 cursorCodec,
                 new ObjectMapper());

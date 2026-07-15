@@ -20,4 +20,8 @@ public interface RecordingTranscriptEngine {
     }
 
     RecordingTranscriptGenerationResult generate(Path sourceVideoPath, UUID recordingId, UUID transcriptId) throws Exception;
+
+    default RecordingTranscriptGenerationResult generateAudio(Path sourceAudioPath, UUID recordingId, UUID transcriptId) throws Exception {
+        throw new UnsupportedOperationException("Transcript engine does not support direct audio input: " + key());
+    }
 }

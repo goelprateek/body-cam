@@ -29,7 +29,9 @@ import com.kriyanshtech.bodycam.session.repository.LiveSessionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.util.HtmlUtils;
 
 import java.io.IOException;
@@ -53,31 +55,37 @@ public class RecordingTranscriptService {
     private final RecordingAssetRepository recordingAssetRepository;
     private final RecordingTranscriptRepository recordingTranscriptRepository;
     private final ObjectStorageService objectStorageService;
+    private final RecordingAudioStorageService recordingAudioStorageService;
     private final AppProperties appProperties;
     private final Map<String, RecordingTranscriptEngine> transcriptEngines;
     private final LiveSessionRepository liveSessionRepository;
     private final TranscriptPostProcessingService transcriptPostProcessingService;
     private final TranscriptSummaryService transcriptSummaryService;
     private final TranscriptRecoveryService transcriptRecoveryService;
+    private final TransactionTemplate transactionTemplate;
 
     public RecordingTranscriptService(
             RecordingAssetRepository recordingAssetRepository,
             RecordingTranscriptRepository recordingTranscriptRepository,
             ObjectStorageService objectStorageService,
+            RecordingAudioStorageService recordingAudioStorageService,
             AppProperties appProperties,
             LiveSessionRepository liveSessionRepository,
             TranscriptPostProcessingService transcriptPostProcessingService,
             TranscriptSummaryService transcriptSummaryService,
             TranscriptRecoveryService transcriptRecoveryService,
+            PlatformTransactionManager transactionManager,
             List<RecordingTranscriptEngine> transcriptEngines) {
         this.recordingAssetRepository = recordingAssetRepository;
         this.recordingTranscriptRepository = recordingTranscriptRepository;
         this.objectStorageService = objectStorageService;
+        this.recordingAudioStorageService = recordingAudioStorageService;
         this.appProperties = appProperties;
         this.liveSessionRepository = liveSessionRepository;
         this.transcriptPostProcessingService = transcriptPostProcessingService;
         this.transcriptSummaryService = transcriptSummaryService;
         this.transcriptRecoveryService = transcriptRecoveryService;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.transcriptEngines = indexEngines(transcriptEngines);
     }
 
@@ -188,7 +196,6 @@ public class RecordingTranscriptService {
                 matches);
     }
 
-    @Transactional
     public int processPendingTranscripts() {
         if (!appProperties.transcript().enabled()) {
             return 0;
@@ -249,30 +256,31 @@ public class RecordingTranscriptService {
         return builder.toString();
     }
 
-    @Transactional
     protected UUID claimNextPendingTranscript() {
-        RecordingTranscript transcript = recordingTranscriptRepository
-                .findFirstByStatusOrderByCreatedAtAsc(RecordingTranscriptStatus.PENDING)
-                .orElse(null);
-        if (transcript == null) {
-            return null;
-        }
+        return transactionTemplate.execute(status -> {
+            RecordingTranscript transcript = recordingTranscriptRepository
+                    .findFirstByStatusOrderByCreatedAtAsc(RecordingTranscriptStatus.PENDING)
+                    .orElse(null);
+            if (transcript == null) {
+                return null;
+            }
 
-        Instant now = Instant.now();
-        transcript.setStatus(RecordingTranscriptStatus.PROCESSING);
-        transcript.setStartedAt(now);
-        transcript.setCompletedAt(null);
-        transcript.setErrorMessage(null);
-        transcript.setProcessingStage(RecordingTranscriptProcessingStage.TRANSCRIBING);
-        transcript.setLastStageAt(now);
-        transcript.setUpdatedAt(now);
-        recordingTranscriptRepository.save(transcript);
-        log.info(
-                "Claimed transcript job recordingId={} transcriptId={} engine={}",
-                transcript.getRecording().getId(),
-                transcript.getId(),
-                transcript.getEngine());
-        return transcript.getId();
+            Instant now = Instant.now();
+            transcript.setStatus(RecordingTranscriptStatus.PROCESSING);
+            transcript.setStartedAt(now);
+            transcript.setCompletedAt(null);
+            transcript.setErrorMessage(null);
+            transcript.setProcessingStage(RecordingTranscriptProcessingStage.TRANSCRIBING);
+            transcript.setLastStageAt(now);
+            transcript.setUpdatedAt(now);
+            recordingTranscriptRepository.save(transcript);
+            log.info(
+                    "Claimed transcript job recordingId={} transcriptId={} engine={}",
+                    transcript.getRecording().getId(),
+                    transcript.getId(),
+                    transcript.getEngine());
+            return transcript.getId();
+        });
     }
 
     private void processClaimedTranscript(UUID transcriptId) {
@@ -295,7 +303,6 @@ public class RecordingTranscriptService {
         recordingTranscriptRepository.save(transcript);
 
         UUID recordingId = transcript.getRecording().getId();
-        Path sourceVideoPath = null;
         log.info(
                 "Transcript generation started recordingId={} transcriptId={} objectKey={} engine={}",
                 recordingId,
@@ -305,8 +312,9 @@ public class RecordingTranscriptService {
 
         RecordingTranscriptProcessingStage failureStage = RecordingTranscriptProcessingStage.TRANSCRIBING;
         try {
-            sourceVideoPath = downloadRecordingToTempFile(transcript.getRecording());
-            RecordingTranscriptGenerationResult result = engine.generate(sourceVideoPath, recordingId,
+            RecordingTranscriptGenerationResult result = generateTranscriptSource(
+                    transcript.getRecording(),
+                    engine,
                     transcript.getId());
             updateProcessingStage(transcript.getId(), RecordingTranscriptProcessingStage.TRANSCRIBED);
             failureStage = RecordingTranscriptProcessingStage.PUNCTUATED;
@@ -319,33 +327,170 @@ public class RecordingTranscriptService {
             finalizeTranscriptSuccess(transcript.getId(), result, processedResult);
         } catch (Exception exception) {
             finalizeTranscriptFailure(transcript.getId(), engine.key(), failureStage, exception);
-        } finally {
-            deleteIfExists(sourceVideoPath);
         }
     }
 
-    @Transactional
+    private RecordingTranscriptGenerationResult generateTranscriptSource(
+            RecordingAsset recording,
+            RecordingTranscriptEngine engine,
+            UUID transcriptId) throws Exception {
+        return recordingAudioStorageService
+                .loadChunkManifest(recording.getSession().getId(), recording.getObjectKey())
+                .map(manifest -> transcribeChunkedRecording(recording, engine, transcriptId, manifest))
+                .orElseGet(() -> {
+                    Path sourceVideoPath = null;
+                    try {
+                        sourceVideoPath = downloadRecordingToTempFile(recording);
+                        return engine.generate(sourceVideoPath, recording.getId(), transcriptId);
+                    } catch (Exception exception) {
+                        throw new RuntimeException(exception);
+                    } finally {
+                        deleteIfExists(sourceVideoPath);
+                    }
+                });
+    }
+
+    private RecordingTranscriptGenerationResult transcribeChunkedRecording(
+            RecordingAsset recording,
+            RecordingTranscriptEngine engine,
+            UUID transcriptId,
+            RecordingAudioChunkManifest manifest) {
+        List<ChunkTranscriptResult> chunkResults = manifest.chunks().stream()
+                .map(chunk -> transcribeChunk(recording, engine, transcriptId, chunk))
+                .toList();
+
+        List<TranscriptSegmentPayload> segments = new ArrayList<>();
+        StringBuilder fullTextBuilder = new StringBuilder();
+        String model = null;
+        String languageCode = null;
+
+        for (ChunkTranscriptResult chunkResult : chunkResults) {
+            segments.addAll(chunkResult.shiftedSegments());
+            if (chunkResult.fullText() != null && !chunkResult.fullText().isBlank()) {
+                if (fullTextBuilder.length() > 0) {
+                    fullTextBuilder.append(' ');
+                }
+                fullTextBuilder.append(chunkResult.fullText().trim());
+            }
+            if (model == null || model.isBlank()) {
+                model = chunkResult.model();
+            }
+            if (languageCode == null || languageCode.isBlank()) {
+                languageCode = chunkResult.languageCode();
+            }
+        }
+
+        if (fullTextBuilder.length() == 0) {
+            fullTextBuilder.append(segments.stream()
+                    .map(TranscriptSegmentPayload::text)
+                    .filter(text -> text != null && !text.isBlank())
+                    .collect(Collectors.joining(" ")));
+        }
+        if (model == null || model.isBlank()) {
+            model = appProperties.transcript().fasterWhisper() == null
+                    ? engine.key()
+                    : appProperties.transcript().fasterWhisper().model();
+        }
+        if (languageCode == null || languageCode.isBlank()) {
+            languageCode = appProperties.transcript().languageCode();
+        }
+
+        return new RecordingTranscriptGenerationResult(
+                engine.key(),
+                model,
+                languageCode,
+                fullTextBuilder.toString(),
+                segments);
+    }
+    private ChunkTranscriptResult transcribeChunk(
+            RecordingAsset recording,
+            RecordingTranscriptEngine engine,
+            UUID transcriptId,
+            RecordingAudioChunkManifestEntry chunk) {
+        Path chunkPath = null;
+        try {
+            chunkPath = downloadObjectToTempFile(chunk.objectKey());
+            RecordingTranscriptGenerationResult chunkResult = engine.generateAudio(
+                    chunkPath,
+                    recording.getId(),
+                    transcriptId);
+            return new ChunkTranscriptResult(
+                    chunk.chunkIndex(),
+                    chunkResult.fullText(),
+                    chunkResult.model(),
+                    chunkResult.languageCode(),
+                    offsetTranscriptResult(chunkResult, chunk.startOffsetMs()).segments());
+        } catch (Exception exception) {
+            throw new IllegalStateException(
+                    "Failed to transcribe audio chunk index=" + chunk.chunkIndex() + " recordingId=" + recording.getId(),
+                    exception);
+        } finally {
+            deleteIfExists(chunkPath);
+        }
+    }
+    private RecordingTranscriptGenerationResult offsetTranscriptResult(
+            RecordingTranscriptGenerationResult result,
+            long offsetMs) {
+        BigDecimal offsetSeconds = BigDecimal.valueOf(offsetMs, 3);
+        List<TranscriptSegmentPayload> shiftedSegments = result.segments().stream()
+                .map(segment -> new TranscriptSegmentPayload(
+                        shiftTimestamp(segment.startSeconds(), offsetSeconds),
+                        shiftTimestamp(segment.endSeconds(), offsetSeconds),
+                        segment.text(),
+                        segment.confidence()))
+                .toList();
+        return new RecordingTranscriptGenerationResult(
+                result.engine(),
+                result.model(),
+                result.languageCode(),
+                result.fullText(),
+                shiftedSegments);
+    }
+
+    private record ChunkTranscriptResult(
+            int chunkIndex,
+            String fullText,
+            String model,
+            String languageCode,
+            List<TranscriptSegmentPayload> shiftedSegments) {
+    }
+    private BigDecimal shiftTimestamp(BigDecimal value, BigDecimal offsetSeconds) {
+        BigDecimal baseValue = value == null ? BigDecimal.ZERO : value;
+        return baseValue.add(offsetSeconds).setScale(2, java.math.RoundingMode.HALF_UP);
+    }
+
+    private Path downloadObjectToTempFile(String objectKey) throws IOException {
+        Path tempFile = Files.createTempFile("bodycam-recording-object-", extensionFor(objectKey));
+        try (InputStream inputStream = objectStorageService.download(objectKey)) {
+            Files.copy(inputStream, tempFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+        return tempFile;
+    }
+
     protected void finalizeTranscriptSuccess(
             UUID transcriptId,
             RecordingTranscriptGenerationResult result,
             ProcessedTranscriptResult processedResult) {
-        RecordingTranscript transcript = recordingTranscriptRepository.findById(transcriptId)
-                .orElseThrow(() -> new NotFoundException("Transcript not found: " + transcriptId));
+        RecordingTranscript savedTranscript = transactionTemplate.execute(status -> {
+            RecordingTranscript transcript = recordingTranscriptRepository.findById(transcriptId)
+                    .orElseThrow(() -> new NotFoundException("Transcript not found: " + transcriptId));
 
-        transcript.setEngine(result.engine());
-        transcript.setModel(result.model());
-        transcript.setLanguageCode(result.languageCode());
-        transcript.setFullText(processedResult.fullText());
-        transcript.replaceSegments(toSegments(transcript, processedResult.segments(), Instant.now()));
-        transcript.setStatus(RecordingTranscriptStatus.READY);
-        transcript.setProcessingStage(RecordingTranscriptProcessingStage.FINALIZED);
-        transcript.setLastErrorStage(null);
-        transcript.setRetryCount(0);
-        transcript.setErrorMessage(null);
-        transcript.setCompletedAt(Instant.now());
-        transcript.setLastStageAt(Instant.now());
-        transcript.setUpdatedAt(Instant.now());
-        RecordingTranscript savedTranscript = recordingTranscriptRepository.save(transcript);
+            Instant now = Instant.now();
+            transcript.setEngine(result.engine());
+            transcript.setModel(result.model());
+            transcript.setLanguageCode(result.languageCode());
+            transcript.setFullText(processedResult.fullText());
+            transcript.replaceSegments(toSegments(transcript, processedResult.segments(), now));
+            transcript.setStatus(RecordingTranscriptStatus.READY);
+            transcript.setProcessingStage(RecordingTranscriptProcessingStage.FINALIZED);
+            transcript.setLastErrorStage(null);
+            transcript.setRetryCount(0);
+            transcript.setErrorMessage(null);
+            transcript.setCompletedAt(now);
+            transcript.setLastStageAt(now);
+            transcript.setUpdatedAt(now);
+            return recordingTranscriptRepository.save(transcript);
+        });
         log.info(
                 "Transcript generation completed recordingId={} transcriptId={} engine={} segmentCount={}",
                 savedTranscript.getRecording().getId(),
@@ -354,51 +499,67 @@ public class RecordingTranscriptService {
                 savedTranscript.getSegments().size());
     }
 
-    @Transactional
     protected void finalizeTranscriptFailure(
             UUID transcriptId,
             String engineKey,
             RecordingTranscriptProcessingStage failureStage,
             Exception exception) {
-        RecordingTranscript transcript = recordingTranscriptRepository.findById(transcriptId)
-                .orElseThrow(() -> new NotFoundException("Transcript not found: " + transcriptId));
+        TranscriptFailureLog failureLog = transactionTemplate.execute(status -> {
+            RecordingTranscript transcript = recordingTranscriptRepository.findById(transcriptId)
+                    .orElseThrow(() -> new NotFoundException("Transcript not found: " + transcriptId));
 
-        TranscriptRecoveryDecision decision = transcriptRecoveryService.evaluate(
-                transcript,
-                failureStage,
-                exception,
-                appProperties.transcript().maxRetryCount());
-        transcript.replaceSegments(List.of());
-        transcript.setStatus(decision.requeue() ? RecordingTranscriptStatus.PENDING : RecordingTranscriptStatus.FAILED);
-        transcript.setProcessingStage(decision.requeue()
-                ? RecordingTranscriptProcessingStage.QUEUED
-                : RecordingTranscriptProcessingStage.FAILED);
-        transcript.setLastErrorStage(decision.failureStage());
-        transcript.setRetryCount(decision.nextRetryCount());
-        transcript.setErrorMessage(decision.errorMessage());
-        transcript.setCompletedAt(decision.requeue() ? null : Instant.now());
-        transcript.setLastStageAt(Instant.now());
-        transcript.setUpdatedAt(Instant.now());
-        recordingTranscriptRepository.save(transcript);
-        if (decision.requeue()) {
+            TranscriptRecoveryDecision decision = transcriptRecoveryService.evaluate(
+                    transcript,
+                    failureStage,
+                    exception,
+                    appProperties.transcript().maxRetryCount());
+            Instant now = Instant.now();
+            transcript.replaceSegments(List.of());
+            transcript.setStatus(decision.requeue() ? RecordingTranscriptStatus.PENDING : RecordingTranscriptStatus.FAILED);
+            transcript.setProcessingStage(decision.requeue()
+                    ? RecordingTranscriptProcessingStage.QUEUED
+                    : RecordingTranscriptProcessingStage.FAILED);
+            transcript.setLastErrorStage(decision.failureStage());
+            transcript.setRetryCount(decision.nextRetryCount());
+            transcript.setErrorMessage(decision.errorMessage());
+            transcript.setCompletedAt(decision.requeue() ? null : now);
+            transcript.setLastStageAt(now);
+            transcript.setUpdatedAt(now);
+            RecordingTranscript savedTranscript = recordingTranscriptRepository.save(transcript);
+            return new TranscriptFailureLog(
+                    savedTranscript.getRecording().getId(),
+                    savedTranscript.getId(),
+                    decision.requeue(),
+                    decision.failureStage(),
+                    decision.nextRetryCount());
+        });
+        if (failureLog.requeue()) {
             log.warn(
                     "Transcript generation failed but was requeued recordingId={} transcriptId={} engine={} failureStage={} retryCount={}",
-                    transcript.getRecording().getId(),
-                    transcript.getId(),
+                    failureLog.recordingId(),
+                    failureLog.transcriptId(),
                     engineKey,
-                    decision.failureStage(),
-                    decision.nextRetryCount(),
+                    failureLog.failureStage(),
+                    failureLog.retryCount(),
                     exception);
         } else {
             log.error(
                     "Transcript generation failed recordingId={} transcriptId={} engine={} failureStage={} retryCount={}",
-                    transcript.getRecording().getId(),
-                    transcript.getId(),
+                    failureLog.recordingId(),
+                    failureLog.transcriptId(),
                     engineKey,
-                    decision.failureStage(),
-                    decision.nextRetryCount(),
+                    failureLog.failureStage(),
+                    failureLog.retryCount(),
                     exception);
         }
+    }
+
+    private record TranscriptFailureLog(
+            UUID recordingId,
+            UUID transcriptId,
+            boolean requeue,
+            RecordingTranscriptProcessingStage failureStage,
+            int retryCount) {
     }
 
     private RecordingTranscript enqueueTranscript(RecordingAsset recording, boolean forceRegeneration, String requestedEngine) {
@@ -808,12 +969,15 @@ public class RecordingTranscriptService {
     }
 
     private void updateProcessingStage(UUID transcriptId, RecordingTranscriptProcessingStage processingStage) {
-        RecordingTranscript transcript = recordingTranscriptRepository.findById(transcriptId)
-                .orElseThrow(() -> new NotFoundException("Transcript not found: " + transcriptId));
-        transcript.setProcessingStage(processingStage);
-        transcript.setLastStageAt(Instant.now());
-        transcript.setUpdatedAt(Instant.now());
-        recordingTranscriptRepository.save(transcript);
+        transactionTemplate.executeWithoutResult(status -> {
+            RecordingTranscript transcript = recordingTranscriptRepository.findById(transcriptId)
+                    .orElseThrow(() -> new NotFoundException("Transcript not found: " + transcriptId));
+            Instant now = Instant.now();
+            transcript.setProcessingStage(processingStage);
+            transcript.setLastStageAt(now);
+            transcript.setUpdatedAt(now);
+            recordingTranscriptRepository.save(transcript);
+        });
     }
 
     private RecordingTranscriptProcessingStage aggregateProcessingStage(List<RecordingAsset> recordings) {

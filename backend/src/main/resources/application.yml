@@ -81,9 +81,10 @@ app:
     language-code: ${APP_TRANSCRIPT_LANGUAGE_CODE:en-ZA}
     poll-delay-ms: ${APP_TRANSCRIPT_POLL_DELAY_MS:5000}
     max-retry-count: ${APP_TRANSCRIPT_MAX_RETRY_COUNT:2}
+    audio-chunk-duration-seconds: ${APP_TRANSCRIPT_AUDIO_CHUNK_DURATION_SECONDS:60}
     faster-whisper:
       url: ${TRANSCRIPT_FASTER_WHISPER_URL:http://localhost:8001/v1/audio/transcriptions}
-      model: ${TRANSCRIPT_FASTER_WHISPER_MODEL:large-v3}
+      model: ${TRANSCRIPT_FASTER_WHISPER_MODEL:medium}
       task: ${TRANSCRIPT_FASTER_WHISPER_TASK:transcribe}
       timeout-seconds: ${TRANSCRIPT_FASTER_WHISPER_TIMEOUT_SECONDS:300}
     summary:

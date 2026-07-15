@@ -63,6 +63,59 @@ dependencyManagement {
   }
 }
 
+
+def parseDotenvFile(File dotenvFile) {
+    def values = [:]
+
+    dotenvFile.eachLine { rawLine ->
+        def line = rawLine.trim()
+
+        if (!line || line.startsWith('#')) {
+            return
+        }
+
+        if (line.startsWith('export ')) {
+            line = line.substring('export '.length()).trim()
+        }
+
+        def separatorIndex = line.indexOf('=')
+        if (separatorIndex <= 0) {
+            return
+        }
+
+        def key = line.substring(0, separatorIndex).trim()
+        def value = line.substring(separatorIndex + 1).trim()
+
+        if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+            value = value.substring(1, value.length() - 1)
+        }
+
+        values[key] = value
+    }
+
+    return values
+}
+
+tasks.named('bootRun') {
+    doFirst {
+        def dotenvPath = (findProperty('dotenvFile') ?: System.getenv('DOTENV_FILE') ?: '.env.local').toString()
+        def dotenvFile = file(dotenvPath)
+
+        if (!dotenvFile.exists()) {
+            logger.lifecycle("No dotenv file found for bootRun at ${dotenvFile.absolutePath}")
+            return
+        }
+
+        def dotenvValues = parseDotenvFile(dotenvFile)
+        dotenvValues.each { key, value ->
+            if (!environment.containsKey(key)) {
+                environment key, value
+            }
+        }
+
+        logger.lifecycle("Loaded ${dotenvValues.size()} dotenv entries for bootRun from ${dotenvFile.absolutePath}")
+    }
+}
 tasks.named('test') {
     useJUnitPlatform()
 }

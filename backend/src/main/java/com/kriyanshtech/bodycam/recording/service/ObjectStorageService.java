@@ -7,6 +7,7 @@ import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
 import io.minio.RemoveObjectArgs;
+import io.minio.StatObjectArgs;
 import io.minio.http.Method;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -71,6 +72,19 @@ public class ObjectStorageService {
 
     public String presignedPlaybackUrl(String objectKey, int expirySeconds) {
         return presignedDownloadUrl(objectKey, expirySeconds);
+    }
+
+    public boolean exists(String objectKey) {
+        try {
+            internalMinioClient.statObject(
+                    StatObjectArgs.builder()
+                            .bucket(appProperties.storage().bucket())
+                            .object(objectKey)
+                            .build());
+            return true;
+        } catch (Exception exception) {
+            return false;
+        }
     }
 
     public String presignedDownloadUrl(String objectKey, int expirySeconds) {

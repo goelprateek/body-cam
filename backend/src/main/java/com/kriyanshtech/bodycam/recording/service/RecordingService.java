@@ -75,6 +75,7 @@ public class RecordingService {
     private final RecordingMetadataRepository recordingMetadataRepository;
     private final LiveSessionRepository liveSessionRepository;
     private final ObjectStorageService objectStorageService;
+    private final RecordingAudioStorageService recordingAudioStorageService;
     private final RecordingRetentionService recordingRetentionService;
     private final CreatedAtUuidCursorCodec cursorCodec;
     private final ObjectMapper objectMapper;
@@ -84,12 +85,14 @@ public class RecordingService {
             RecordingMetadataRepository recordingMetadataRepository,
             LiveSessionRepository liveSessionRepository,
             ObjectStorageService objectStorageService,
+            RecordingAudioStorageService recordingAudioStorageService,
             RecordingRetentionService recordingRetentionService,
             CreatedAtUuidCursorCodec cursorCodec, ObjectMapper objectMapper) {
         this.recordingAssetRepository = recordingAssetRepository;
         this.recordingMetadataRepository = recordingMetadataRepository;
         this.liveSessionRepository = liveSessionRepository;
         this.objectStorageService = objectStorageService;
+        this.recordingAudioStorageService = recordingAudioStorageService;
         this.recordingRetentionService = recordingRetentionService;
         this.cursorCodec = cursorCodec;
         this.objectMapper = objectMapper;
@@ -321,24 +324,27 @@ public class RecordingService {
             }
         }
 
-        String extension = extensionFor(file.getOriginalFilename(), file.getContentType());
-        String objectKey = "sessions/%s/audio/%s%s".formatted(sessionId, UUID.randomUUID(), extension);
+        UUID recordingId = UUID.randomUUID();
+        RecordingAudioUploadResult audioUploadResult = recordingAudioStorageService.storeUploadedAudio(
+                sessionId,
+                recordingId,
+                file);
         log.info(
-                "Uploading audio recording for sessionId={} originalFilename={} sizeBytes={} contentType={} durationSeconds={} metadataPresent={} objectKey={} idempotencyKey={}",
+                "Uploading audio recording for sessionId={} originalFilename={} sizeBytes={} contentType={} durationSeconds={} metadataPresent={} rawObjectKey={} chunkManifestKey={} idempotencyKey={}",
                 sessionId,
                 file.getOriginalFilename(),
                 file.getSize(),
                 file.getContentType(),
                 durationSeconds,
                 metadata != null,
-                objectKey,
+                audioUploadResult.rawObjectKey(),
+                audioUploadResult.chunkManifestKey(),
                 idempotencyKey);
 
-        uploadObject(sessionId, objectKey, file, "audio clip");
-
         return saveRecording(
+                recordingId,
                 session,
-                objectKey,
+                audioUploadResult.rawObjectKey(),
                 idempotencyKey,
                 null,
                 durationSeconds,
@@ -400,8 +406,26 @@ public class RecordingService {
             String playbackUrl,
             Integer durationSeconds,
             RecordingMetadataRequest metadata) {
+        return saveRecording(
+                UUID.randomUUID(),
+                session,
+                objectKey,
+                idempotencyKey,
+                playbackUrl,
+                durationSeconds,
+                metadata);
+    }
+
+    private RecordingResponse saveRecording(
+            UUID recordingId,
+            LiveSession session,
+            String objectKey,
+            String idempotencyKey,
+            String playbackUrl,
+            Integer durationSeconds,
+            RecordingMetadataRequest metadata) {
         RecordingAsset recordingAsset = new RecordingAsset();
-        recordingAsset.setId(UUID.randomUUID());
+        recordingAsset.setId(recordingId);
         recordingAsset.setSession(session);
         recordingAsset.setObjectKey(objectKey);
         recordingAsset.setIdempotencyKey(idempotencyKey);

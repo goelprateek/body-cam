@@ -9,6 +9,7 @@ The stack now uses the same split pattern as MeterManagement, but kept under `in
   - the local stack also includes a `vosk` service on port `2700` so transcript engine switching is easy during development
   - the production stack now also includes `vosk` beside `faster-whisper`, so operators can switch transcript engines without changing the deployment shape
   - each faster-whisper stack also includes a one-shot `faster-whisper-model-sync` container that pre-downloads the selected model into the shared `transcript_data` volume only when the real HuggingFace cache directory for that model is not already present
+  - each stack also includes a tiny `faster-whisper-warmup` step that sends a silent request after the model is healthy so the first real transcript does not pay the cold-start cost
 - `compose/local/app.yml` and `compose/prod/app.yml` for backend and frontend services
 
 Backend runtime config:
@@ -17,7 +18,7 @@ Backend runtime config:
 - production backend container env comes from `backend/.env.prod`
 - `backend/.env.local` is for direct backend runs outside Compose, such as IDE launches or local host execution
 - `infra/.env.local` is only for local Compose infrastructure services like PostgreSQL, Redis, MinIO, LiveKit, and coturn
-  - plus transcript image and publishing settings such as `TRANSCRIPT_IMAGE`, `TRANSCRIPT_PORT`, `TRANSCRIPT_MODEL`, `TRANSCRIPT_LOCAL_ONLY`, `VOSK_IMAGE`, and `VOSK_PORT`
+  - plus transcript image and publishing settings such as `TRANSCRIPT_IMAGE`, `TRANSCRIPT_PORT`, `TRANSCRIPT_MODEL`, `TRANSCRIPT_LOCAL_ONLY`, `HF_TOKEN`, `VOSK_IMAGE`, and `VOSK_PORT`
 
 Local runs:
 
@@ -25,6 +26,7 @@ Local runs:
   - this now starts the local `faster-whisper` service, exposed on `http://localhost:${TRANSCRIPT_PORT}/v1/audio/transcriptions`
   - it also starts local `vosk`, exposed on `ws://localhost:${VOSK_PORT}`
   - before runtime starts, `faster-whisper-model-sync` downloads `${TRANSCRIPT_MODEL}` into `transcript_data`
+  - if Hugging Face rate limits are tight, set `HF_TOKEN` in `infra/.env.local` or `infra/.env.prod` so the model-sync container can authenticate
 - backend on host: run from `backend/` using `backend/.env.local`
 - frontend on host: run from `frontend/` against the host-run backend
 - optional full local compose app stack remains defined in `compose/local/app.yml` under the `app` profile and can be started with `docker compose --env-file .env.local -f docker-compose.yml --profile app up -d`

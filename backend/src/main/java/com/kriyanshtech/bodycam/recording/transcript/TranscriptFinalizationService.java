@@ -2,6 +2,8 @@ package com.kriyanshtech.bodycam.recording.transcript;
 
 import com.kriyanshtech.bodycam.recording.dto.SessionTranscriptSegmentResponse;
 import org.springframework.stereotype.Service;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -13,6 +15,7 @@ import java.util.regex.Pattern;
 
 @Service
 public class TranscriptFinalizationService {
+    private static final Logger log = LoggerFactory.getLogger(TranscriptFinalizationService.class);
     private static final Pattern WORD_SPLIT = Pattern.compile("\\s+");
     private static final Pattern NON_WORD = Pattern.compile("[^a-z0-9']+");
 
@@ -194,9 +197,17 @@ public class TranscriptFinalizationService {
         if (maxEnd.compareTo(BigDecimal.valueOf(30L)) >= 0
                 && allWords.size() >= 6
                 && lexicalDiversity < 0.2d) {
-            throw new IllegalStateException(
-                    "Transcript finalization rejected low-diversity " + engine
-                            + " output for a long recording; likely poor raw STT quality");
+            String summary = summarizeSegments(segments);
+            String message = "Transcript finalization rejected low-diversity " + engine
+                    + " output for a long recording; likely poor raw STT quality";
+            if (isRelaxedQualityEngine(engine)) {
+                log.warn("{} engine={} segmentCount={} wordCount={} uniqueWordCount={} lexicalDiversity={} maxEndSeconds={} sampleSegments={}",
+                        message, engine, segments.size(), allWords.size(), uniqueWords.size(), lexicalDiversity, maxEnd, summary);
+                return;
+            }
+            log.warn("{} engine={} segmentCount={} wordCount={} uniqueWordCount={} lexicalDiversity={} maxEndSeconds={} sampleSegments={}",
+                    message, engine, segments.size(), allWords.size(), uniqueWords.size(), lexicalDiversity, maxEnd, summary);
+            throw new IllegalStateException(message);
         }
     }
 
@@ -243,6 +254,30 @@ public class TranscriptFinalizationService {
         return words;
     }
 
+
+    private boolean isRelaxedQualityEngine(String engine) {
+        return engine != null && engine.equalsIgnoreCase("faster-whisper");
+    }
+
+    private String summarizeSegments(List<TranscriptSegmentPayload> segments) {
+        return segments.stream()
+                .limit(3)
+                .map(TranscriptSegmentPayload::text)
+                .map(this::truncateForLog)
+                .reduce((left, right) -> left + " | " + right)
+                .orElse("<empty>");
+    }
+
+    private String truncateForLog(String text) {
+        if (text == null) {
+            return "";
+        }
+        String trimmed = text.trim();
+        if (trimmed.length() <= 80) {
+            return trimmed;
+        }
+        return trimmed.substring(0, 77) + "...";
+    }
     private String normalizedForComparison(String value) {
         if (value == null) {
             return "";

@@ -187,7 +187,6 @@ export class TranscriptReviewPageComponent implements OnDestroy {
     try {
       await this.api.generateRecordingTranscript(recording.recordingId, requestedEngine);
       await this.refreshSessionData();
-      this.preserveRequestedEngine(requestedEngine, this.transcript());
       this.startTranscriptPolling(requestedEngine);
     } catch (error) {
       this.showError(this.api.explainError(error));
@@ -218,6 +217,9 @@ export class TranscriptReviewPageComponent implements OnDestroy {
       this.transcript.set(transcript);
       this.timeline.set(timeline);
       this.selectedEngine.set(this.resolvePreferredEngine(engineOptions, transcript.engine, this.selectedEngine()));
+      if (this.isTranscriptPending(transcript.status)) {
+        this.startTranscriptPolling(this.selectedEngine());
+      }
     } catch (error) {
       this.showError(this.api.explainError(error));
       void this.router.navigate(['/recordings']);
@@ -289,7 +291,6 @@ export class TranscriptReviewPageComponent implements OnDestroy {
 
       try {
         await this.refreshSessionData();
-        this.preserveRequestedEngine(requestedEngine, this.transcript());
       } catch (error) {
         this.showError(this.api.explainError(error));
         this.clearTranscriptPolling();

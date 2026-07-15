@@ -1437,7 +1437,6 @@ export class RecordingsPageComponent implements OnDestroy {
       ]);
       if (this.selectedSessionId() === session.sessionId) {
         this.selectedSessionTranscript.set(sessionTranscript);
-        this.preserveRequestedTranscriptEngine(requestedEngine, sessionTranscript);
         this.showTranscriptSummary.set(false);
         this.transcriptSearchResults.set(null);
         this.selectedTimeline.set(timeline);
@@ -1583,7 +1582,6 @@ export class RecordingsPageComponent implements OnDestroy {
       ]);
       if (this.selectedSessionId() === session.sessionId) {
         this.selectedSessionTranscript.set(sessionTranscript);
-        this.preserveRequestedTranscriptEngine(requestedEngine, sessionTranscript);
         this.selectedTimeline.set(timeline);
         this.transcriptReviewFilter.set('all');
         this.transcriptSearchResults.set(null);
@@ -1634,7 +1632,6 @@ export class RecordingsPageComponent implements OnDestroy {
       ]);
       if (this.selectedSessionId() === sessionId) {
         this.selectedSessionTranscript.set(sessionTranscript);
-        this.preserveRequestedTranscriptEngine(requestedEngine, sessionTranscript);
         this.selectedTimeline.set(timeline);
         this.transcriptSearchResults.set(null);
         this.syncTimelineStatuses(timeline);
@@ -1749,7 +1746,6 @@ export class RecordingsPageComponent implements OnDestroy {
           return;
         }
         this.selectedSessionTranscript.set(sessionTranscript);
-        this.preserveRequestedTranscriptEngine(requestedEngine, sessionTranscript);
         this.selectedTimeline.set(timeline);
         this.syncTimelineStatuses(timeline);
         this.handleVideoTimeUpdate();
