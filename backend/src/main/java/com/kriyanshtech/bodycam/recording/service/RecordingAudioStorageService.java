@@ -83,7 +83,7 @@ public class RecordingAudioStorageService {
                     rawObjectKey,
                     manifestKey,
                     manifest.chunks().size());
-            return new RecordingAudioUploadResult(rawObjectKey, manifestKey, manifest.chunks().size());
+            return new RecordingAudioUploadResult(rawObjectKey, manifestKey, manifest.chunks().size(), totalDurationMs(manifest));
         } catch (Exception exception) {
             log.error("Failed to store chunked audio sessionId={} recordingId={}", sessionId, recordingId, exception);
             throw new IllegalStateException("Failed to store uploaded audio", exception);
@@ -177,6 +177,11 @@ public class RecordingAudioStorageService {
                 chunks);
     }
 
+    private long totalDurationMs(RecordingAudioChunkManifest manifest) {
+        return manifest.chunks().stream()
+                .mapToLong(RecordingAudioChunkManifestEntry::durationMs)
+                .sum();
+    }
     private int chunkDurationSeconds() {
         if (appProperties == null || appProperties.transcript() == null) {
             return DEFAULT_CHUNK_DURATION_SECONDS;

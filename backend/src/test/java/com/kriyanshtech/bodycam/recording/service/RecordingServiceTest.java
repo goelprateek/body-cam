@@ -23,6 +23,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kriyanshtech.bodycam.common.CreatedAtUuidCursorCodec;
 import com.kriyanshtech.bodycam.recording.entity.RecordingAsset;
+import com.kriyanshtech.bodycam.recording.entity.RecordingMetadata;
 import com.kriyanshtech.bodycam.recording.repository.RecordingAssetRepository;
 import com.kriyanshtech.bodycam.recording.repository.RecordingMetadataRepository;
 import com.kriyanshtech.bodycam.session.entity.LiveSession;
@@ -72,9 +73,11 @@ class RecordingServiceTest {
                     return new RecordingAudioUploadResult(
                             "sessions/%s/audio/raw/%s.wav".formatted(sessionId, storageId),
                             "sessions/%s/audio/chunks/%s/manifest.json".formatted(sessionId, storageId),
-                            3);
+                            3,
+                            25_000L);
                 });
         when(recordingAssetRepository.save(any(RecordingAsset.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(recordingMetadataRepository.save(any(RecordingMetadata.class))).thenAnswer(invocation -> invocation.getArgument(0));
         recordingService = new RecordingService(
                 recordingAssetRepository,
                 recordingMetadataRepository,
@@ -91,6 +94,11 @@ class RecordingServiceTest {
         verify(recordingAudioStorageService).storeUploadedAudio(eq(sessionId), storageIdCaptor.capture(), eq(file));
         assertThat(response.id()).isEqualTo(storageIdCaptor.getValue());
         assertThat(response.objectKey()).startsWith("sessions/" + sessionId + "/audio/raw/" + response.id());
+        assertThat(response.durationSeconds()).isEqualTo(25);
+        assertThat(response.metadata()).isNotNull();
+        assertThat(response.metadata().segmentSequence()).isZero();
+        assertThat(response.metadata().sessionElapsedStartMs()).isZero();
+        assertThat(response.metadata().sessionElapsedEndMs()).isEqualTo(25_000L);
     }
 
     @Test
@@ -120,6 +128,89 @@ class RecordingServiceTest {
         verifyNoInteractions(objectStorageService);
     }
 
+
+    @Test
+    void sessionTimelineInfersTimingForAudioUploadWithoutMetadata() {
+        UUID sessionId = UUID.randomUUID();
+        UUID recordingId = UUID.randomUUID();
+        LiveSession session = session(sessionId);
+        session.setEndedAt(Instant.parse("2026-06-13T10:27:29Z"));
+
+        RecordingAsset recording = new RecordingAsset();
+        recording.setId(recordingId);
+        recording.setSession(session);
+        recording.setObjectKey("sessions/%s/audio/raw/%s.aac".formatted(sessionId, recordingId));
+        recording.setDurationSeconds(719);
+        recording.setCreatedAt(Instant.parse("2026-06-13T10:15:30Z"));
+        recording.setActive(true);
+
+        when(liveSessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
+        when(recordingAssetRepository.findActiveBySessionIdOrderByCreatedAtAsc(sessionId))
+                .thenReturn(java.util.List.of(recording));
+        when(objectStorageService.presignedPlaybackUrl(recording.getObjectKey(), 300))
+                .thenReturn("http://minio/playback/audio.aac");
+        recordingService = new RecordingService(
+                recordingAssetRepository,
+                recordingMetadataRepository,
+                liveSessionRepository,
+                objectStorageService,
+                recordingAudioStorageService,
+                recordingRetentionService,
+                cursorCodec,
+                new ObjectMapper());
+
+        var timeline = recordingService.sessionTimeline(sessionId);
+
+        assertThat(timeline.integrityStatus().name()).isEqualTo("COMPLETE");
+        assertThat(timeline.segmentsMissingTimingCount()).isZero();
+        assertThat(timeline.gaps()).isEmpty();
+        assertThat(timeline.totalDurationMs()).isEqualTo(719_000L);
+        assertThat(timeline.segments()).hasSize(1);
+        assertThat(timeline.segments().getFirst().segmentSequence()).isZero();
+        assertThat(timeline.segments().getFirst().sessionElapsedStartMs()).isZero();
+        assertThat(timeline.segments().getFirst().sessionElapsedEndMs()).isEqualTo(719_000L);
+    }
+
+    @Test
+    void sessionTimelineDoesNotInferTimingForVideoUploadWithoutMetadata() {
+        UUID sessionId = UUID.randomUUID();
+        UUID recordingId = UUID.randomUUID();
+        LiveSession session = session(sessionId);
+        session.setEndedAt(Instant.parse("2026-06-13T10:27:29Z"));
+
+        RecordingAsset recording = new RecordingAsset();
+        recording.setId(recordingId);
+        recording.setSession(session);
+        recording.setObjectKey("sessions/%s/recordings/%s.mp4".formatted(sessionId, recordingId));
+        recording.setDurationSeconds(30);
+        recording.setCreatedAt(Instant.parse("2026-06-13T10:15:30Z"));
+        recording.setActive(true);
+
+        when(liveSessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
+        when(recordingAssetRepository.findActiveBySessionIdOrderByCreatedAtAsc(sessionId))
+                .thenReturn(java.util.List.of(recording));
+        when(objectStorageService.presignedPlaybackUrl(recording.getObjectKey(), 300))
+                .thenReturn("http://minio/playback/video.mp4");
+        recordingService = new RecordingService(
+                recordingAssetRepository,
+                recordingMetadataRepository,
+                liveSessionRepository,
+                objectStorageService,
+                recordingAudioStorageService,
+                recordingRetentionService,
+                cursorCodec,
+                new ObjectMapper());
+
+        var timeline = recordingService.sessionTimeline(sessionId);
+
+        assertThat(timeline.integrityStatus().name()).isEqualTo("PARTIAL");
+        assertThat(timeline.segmentsMissingTimingCount()).isEqualTo(1);
+        assertThat(timeline.gaps()).hasSize(1);
+        assertThat(timeline.segments()).hasSize(1);
+        assertThat(timeline.segments().getFirst().segmentSequence()).isNull();
+        assertThat(timeline.segments().getFirst().sessionElapsedStartMs()).isNull();
+        assertThat(timeline.segments().getFirst().sessionElapsedEndMs()).isNull();
+    }
     private LiveSession session(UUID sessionId) {
         LiveSession session = new LiveSession();
         session.setId(sessionId);

@@ -7,6 +7,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { OperatorApiService } from '@features/operations/operator-api.service';
+import { RecordingMetadataRequest } from '@features/operations/operator.models';
 
 @Component({
   selector: 'app-audio-upload-page',
@@ -119,10 +120,12 @@ export class AudioUploadPageComponent {
       });
       sessionId = session.id;
 
+      const detectedDurationSeconds = this.detectedDurationSeconds();
       const recording = await this.api.uploadAudioRecording(
         session.id,
         file,
-        this.detectedDurationSeconds()
+        detectedDurationSeconds,
+        this.audioTimelineMetadata(session.startedAt, detectedDurationSeconds)
       );
       recordingId = recording.id;
 
@@ -169,6 +172,34 @@ export class AudioUploadPageComponent {
     }
   }
 
+
+  private audioTimelineMetadata(
+    sessionStartedAt: string | null,
+    durationSeconds: number | null
+  ): RecordingMetadataRequest | null {
+    if (durationSeconds == null || durationSeconds <= 0) {
+      return null;
+    }
+
+    const startedAt = sessionStartedAt ? new Date(sessionStartedAt) : new Date();
+    const startIso = Number.isNaN(startedAt.getTime()) ? new Date().toISOString() : startedAt.toISOString();
+    const durationMs = durationSeconds * 1000;
+    const endedAt = new Date(new Date(startIso).getTime() + durationMs).toISOString();
+
+    return {
+      capturedAt: startIso,
+      segmentSequence: 0,
+      segmentStartedAt: startIso,
+      segmentEndedAt: endedAt,
+      sessionElapsedStartMs: 0,
+      sessionElapsedEndMs: durationMs,
+      cameraFacing: 'audio-upload',
+      thermalEnabled: false,
+      sensorPayload: {
+        source: 'audio-upload'
+      }
+    };
+  }
   private resetForm(): void {
     this.selectedFile.set(null);
     this.selectedFileName.set('');
