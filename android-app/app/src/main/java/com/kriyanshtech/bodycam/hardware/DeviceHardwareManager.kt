@@ -163,6 +163,20 @@ class DeviceHardwareManager(private val context: Context) {
     }
 
     /**
+     * Controls status bar pull-down lockdown (kiosk mode).
+     * @param enabled true to lock down (disable drop), false to allow normal drop
+     */
+    fun setKioskMode(enabled: Boolean): Boolean {
+        return runCatching {
+            PolicyManager.setStatusBarDropEnable(!enabled)
+            true
+        }.getOrElse { error ->
+            Log.w(tag, "Failed to update kiosk status bar lock: ${error.message}")
+            false
+        }
+    }
+
+    /**
      * Resets/turns off all hardware illumination (safe cleanup on session end or activity destroy).
      */
     fun turnOffAllPeripherals() {

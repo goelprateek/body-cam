@@ -85,6 +85,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         } ?: "",
                         activeSessionId = runtime.sessionId
                     )
+                    hardwareManager.setPilotLamp(runtime.isStreaming)
+                    hardwareManager.setKioskMode(runtime.isStreaming)
+
                 }
             }
         }

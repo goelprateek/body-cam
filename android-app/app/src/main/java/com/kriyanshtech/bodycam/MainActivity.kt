@@ -24,6 +24,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.kriyanshtech.bodycam.databinding.ActivityMainBinding
 import kotlinx.coroutines.launch
+import com.kriyanshtech.bodycam.hardware.DeviceButtonReceiver
 
 class MainActivity : ComponentActivity() {
 
@@ -68,6 +69,83 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         viewModel.unbindPreview()
         super.onDestroy()
+    }
+
+    private val buttonReceiver = DeviceButtonReceiver(object : DeviceButtonReceiver.Listener {
+        override fun onVideoKeyPressed(isLongPress: Boolean) {
+            handleHardwareRecordTrigger()
+        }
+
+        override fun onAudioKeyPressed(isLongPress: Boolean) {
+            viewModel.toggleNightVision()
+        }
+
+        override fun onSosKeyPressed(isLongPress: Boolean) {
+            viewModel.toggleStrobe()
+            Toast.makeText(this@MainActivity, "Emergency SOS Strobe Toggled", Toast.LENGTH_SHORT).show()
+        }
+
+        override fun onFnKeyPressed(isLongPress: Boolean) {
+            viewModel.toggleLaser()
+        }
+
+        override fun onPicKeyPressed(isLongPress: Boolean) {
+            Toast.makeText(this@MainActivity, "Snapshot key pressed", Toast.LENGTH_SHORT).show()
+        }
+
+        override fun onPttKeyChanged(isDown: Boolean) {
+            // Push-to-talk handler
+        }
+    })
+
+    override fun onStart() {
+        super.onStart()
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                buttonReceiver,
+                DeviceButtonReceiver.createIntentFilter(),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        }
+    }
+
+    override fun onStop() {
+        runCatching {
+            unregisterReceiver(buttonReceiver)
+        }
+        super.onStop()
+    }
+
+    private fun handleHardwareRecordTrigger() {
+        val state = viewModel.uiState.value
+        if (state.isStreaming) {
+            viewModel.stopSession()
+            return
+        }
+
+        // Strict Check 1: User MUST be authenticated/logged in
+        if (state.user == null) {
+            Toast.makeText(this, "Please sign in before starting a recording session", Toast.LENGTH_LONG).show()
+            binding.usernameInput.requestFocus()
+            return
+        }
+
+        // Strict Check 2: Reference number MUST be manually filled by user (no auto-fill)
+        val refNumber = state.referenceNumber.trim()
+        if (refNumber.isBlank()) {
+            Toast.makeText(this, "Reference number is required. Please enter it manually.", Toast.LENGTH_LONG).show()
+            binding.referenceNumberInput.requestFocus()
+            ensureReferenceFieldVisible(binding.referenceNumberInput)
+            return
+        }
+
+        if (!hasAllPermissions()) {
+            requestNeededPermissions()
+            return
+        }
+
+        viewModel.startSession()
     }
 
     private fun bindActions() {
@@ -388,11 +466,7 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_CAMERA,
             KeyEvent.KEYCODE_BUTTON_1 -> {
                 if (event?.repeatCount == 0) {
-                    if (viewModel.uiState.value.isStreaming) {
-                        viewModel.stopSession()
-                    } else if (binding.startSessionButton.isEnabled) {
-                        binding.startSessionButton.performClick()
-                    }
+                    handleHardwareRecordTrigger()
                 }
                 return true
             }
