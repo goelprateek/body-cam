@@ -31,7 +31,33 @@ Example setup:
 DEFAULT_BACKEND_URL=http://192.168.1.10:8080/
 ```
 
-Build examples:
+## Local Gradle
+
+The Android launchers (`gradlew` and `gradlew.bat`) use the Gradle installation
+selected by `GRADLE_HOME`, or `gradle` on `PATH` when `GRADLE_HOME` is unset.
+They fail if no installation is available and do not download or unpack a
+Gradle distribution. The wrapper properties and ZIP are not used by these launchers.
+The dependency cache remains at `../.gradle-user-home`.
+
+On this workstation, Gradle 9.5.0 is installed at
+`C:\ProgramData\chocolatey\lib\gradle\tools\gradle-9.5.0`.
+To select it explicitly in PowerShell:
+
+```powershell
+$env:GRADLE_HOME = 'C:\ProgramData\chocolatey\lib\gradle\tools\gradle-9.5.0'
+.\gradlew.bat --version
+.\gradlew.bat assembleDevDebug
+```
+
+In Android Studio, open **Settings > Build, Execution, Deployment > Build Tools >
+Gradle**, select a **local installation**, and set Gradle home to that same
+installation directory. IDE sync uses this setting directly rather than the
+launcher scripts. The local IDE configuration already selects this installation.
+
+Plugins, dependencies, and Java toolchains can still require downloads; this
+setting only prevents downloading the Gradle distribution itself.
+
+Build examples (macOS/Linux):
 
 - `./gradlew assembleDevDebug`
 - `./gradlew assembleStagingDebug`

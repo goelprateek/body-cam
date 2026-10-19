@@ -24,5 +24,10 @@ data class MainUiState(
     val usingFrontCamera: Boolean = false,
     val canFlipCamera: Boolean = false,
     val cameraSwitchInFlight: Boolean = false,
-    val thermalThrottling: Boolean = false
+    val thermalThrottling: Boolean = false,
+    val laserActive: Boolean = false,
+    val nightVisionActive: Boolean = false,
+    val strobeActive: Boolean = false,
+    val torchActive: Boolean = false,
+    val hardwareDeviceSn: String? = null
 )

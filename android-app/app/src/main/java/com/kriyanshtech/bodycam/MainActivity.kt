@@ -139,6 +139,19 @@ class MainActivity : ComponentActivity() {
         binding.flipCameraIcon.setOnClickListener {
             viewModel.flipCamera()
         }
+
+        binding.btnHardwareLaser.setOnClickListener {
+            viewModel.toggleLaser()
+        }
+        binding.btnHardwareNightVision.setOnClickListener {
+            viewModel.toggleNightVision()
+        }
+        binding.btnHardwareStrobe.setOnClickListener {
+            viewModel.toggleStrobe()
+        }
+        binding.btnHardwareTorch.setOnClickListener {
+            viewModel.toggleTorch()
+        }
     }
 
     private fun observeState() {
@@ -244,6 +257,58 @@ class MainActivity : ComponentActivity() {
         if (binding.sessionLayout.visibility != (if (state.user != null) View.VISIBLE else View.GONE)) {
             binding.sessionLayout.visibility = if (state.user != null) View.VISIBLE else View.GONE
         }
+
+        // Hardware quick controls state
+        binding.btnHardwareLaser.apply {
+            text = if (state.laserActive) "Laser: ON" else "Laser"
+            isSelected = state.laserActive
+            if (state.laserActive) {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.danger))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_inverse))
+            } else {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, android.R.color.transparent))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            }
+        }
+        binding.btnHardwareNightVision.apply {
+            text = if (state.nightVisionActive) "IR: ON" else "Night Vision"
+            isSelected = state.nightVisionActive
+            if (state.nightVisionActive) {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.brand_primary))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_inverse))
+            } else {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, android.R.color.transparent))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            }
+        }
+        binding.btnHardwareStrobe.apply {
+            text = if (state.strobeActive) "Strobe: ON" else "Strobe"
+            isSelected = state.strobeActive
+            if (state.strobeActive) {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.danger))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_inverse))
+            } else {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, android.R.color.transparent))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            }
+        }
+        binding.btnHardwareTorch.apply {
+            text = if (state.torchActive) "Torch: ON" else "Flashlight"
+            isSelected = state.torchActive
+            if (state.torchActive) {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.brand_primary_dark))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_inverse))
+            } else {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, android.R.color.transparent))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            }
+        }
+        if (!state.hardwareDeviceSn.isNullOrBlank()) {
+            binding.hardwareSnText.text = "S/N: ${state.hardwareDeviceSn}"
+            binding.hardwareSnText.visibility = View.VISIBLE
+        } else {
+            binding.hardwareSnText.visibility = View.GONE
+        }
     }
 
     private fun startTimer() {
@@ -316,5 +381,52 @@ class MainActivity : ComponentActivity() {
         if (denied.isNotEmpty()) {
             permissionLauncher.launch(denied.toTypedArray())
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        when (keyCode) {
+            KeyEvent.KEYCODE_CAMERA,
+            KeyEvent.KEYCODE_BUTTON_1 -> {
+                if (event?.repeatCount == 0) {
+                    if (viewModel.uiState.value.isStreaming) {
+                        viewModel.stopSession()
+                    } else if (binding.startSessionButton.isEnabled) {
+                        binding.startSessionButton.performClick()
+                    }
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_F1,
+            KeyEvent.KEYCODE_BUTTON_2 -> {
+                if (event?.repeatCount == 0) {
+                    viewModel.toggleLaser()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_F2,
+            KeyEvent.KEYCODE_BUTTON_3,
+            KeyEvent.KEYCODE_EXPLORER -> {
+                if (event?.repeatCount == 0) {
+                    viewModel.toggleNightVision()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_F3,
+            KeyEvent.KEYCODE_BUTTON_4 -> {
+                if (event?.repeatCount == 0) {
+                    viewModel.toggleStrobe()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_FOCUS,
+            KeyEvent.KEYCODE_CALL -> {
+                if (event?.repeatCount == 0) {
+                    viewModel.toggleTorch()
+                }
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+
     }
 }

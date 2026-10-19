@@ -33,4 +33,11 @@
 
     <!-- Settings -->
     <string name="setting_high_quality">High Quality Capture (FHD + smoother live stream)</string>
+
+    <!-- Hardware Controls -->
+    <string name="hw_controls_title">Device Controls</string>
+    <string name="hw_laser_btn">Laser</string>
+    <string name="hw_nv_btn">Night Vision</string>
+    <string name="hw_strobe_btn">Strobe</string>
+    <string name="hw_torch_btn">Flashlight</string>
 </resources>
