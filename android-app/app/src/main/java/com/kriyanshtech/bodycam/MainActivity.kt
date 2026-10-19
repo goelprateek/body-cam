@@ -25,6 +25,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.kriyanshtech.bodycam.databinding.ActivityMainBinding
 import kotlinx.coroutines.launch
 import com.kriyanshtech.bodycam.hardware.DeviceButtonReceiver
+import com.kriyanshtech.bodycam.remote.RemoteTriggerReceiver
 
 class MainActivity : ComponentActivity() {
 
@@ -64,6 +65,13 @@ class MainActivity : ComponentActivity() {
         requestNeededPermissions()
         bindActions()
         observeState()
+        handleIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
     }
 
     override fun onDestroy() {
@@ -98,6 +106,18 @@ class MainActivity : ComponentActivity() {
         }
     })
 
+    private val remoteTriggerReceiver = RemoteTriggerReceiver(object : RemoteTriggerReceiver.Listener {
+        override fun onRemoteStartTriggered(payload: RemoteTriggerReceiver.RemoteStartPayload) {
+            handleRemoteStart(payload)
+        }
+
+        override fun onRemoteStopTriggered() {
+            if (viewModel.uiState.value.isStreaming) {
+                viewModel.stopSession()
+            }
+        }
+    })
+
     override fun onStart() {
         super.onStart()
         runCatching {
@@ -108,12 +128,19 @@ class MainActivity : ComponentActivity() {
                 ContextCompat.RECEIVER_EXPORTED
             )
         }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                remoteTriggerReceiver,
+                RemoteTriggerReceiver.createIntentFilter(),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        }
     }
 
     override fun onStop() {
-        runCatching {
-            unregisterReceiver(buttonReceiver)
-        }
+        runCatching { unregisterReceiver(buttonReceiver) }
+        runCatching { unregisterReceiver(remoteTriggerReceiver) }
         super.onStop()
     }
 
@@ -146,6 +173,46 @@ class MainActivity : ComponentActivity() {
         }
 
         viewModel.startSession()
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val payload = RemoteTriggerReceiver.parsePayload(intent) ?: return
+        handleRemoteStart(payload)
+    }
+
+    private fun handleRemoteStart(payload: RemoteTriggerReceiver.RemoteStartPayload) {
+        val state = viewModel.uiState.value
+
+        // Strict Check: User MUST be signed in
+        if (state.user == null) {
+            Toast.makeText(
+                this,
+                "Remote trigger received for '${payload.referenceNumber}', but camera is not signed in.",
+                Toast.LENGTH_LONG
+            ).show()
+            binding.usernameInput.requestFocus()
+            return
+        }
+
+        // Populate the reference number sent from external device
+        viewModel.updateReferenceNumber(payload.referenceNumber)
+        binding.referenceNumberInput.setText(payload.referenceNumber)
+        binding.referenceNumberInput.setSelection(payload.referenceNumber.length)
+
+        Toast.makeText(
+            this,
+            "Remote reference loaded: ${payload.referenceNumber}",
+            Toast.LENGTH_SHORT
+        ).show()
+
+        // Auto-start recording if requested and not already streaming
+        if (payload.autoStart && !state.isStreaming) {
+            if (!hasAllPermissions()) {
+                requestNeededPermissions()
+                return
+            }
+            viewModel.startSession()
+        }
     }
 
     private fun bindActions() {
