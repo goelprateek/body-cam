@@ -15,7 +15,8 @@
         android:orientation="vertical"
         android:paddingHorizontal="24dp"
         android:paddingTop="20dp"
-        android:paddingBottom="100dp">
+        android:paddingBottom="100dp"
+        android:rotationX="1">
 
         <LinearLayout
             android:id="@+id/loginLayout"
@@ -36,28 +37,28 @@
                     android:layout_height="110dp"
                     android:layout_gravity="center"
                     android:contentDescription="@string/brand_name_short"
-                    android:src="@drawable/logo_centered"
-                    android:scaleType="fitCenter" />
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/logo_centered" />
             </FrameLayout>
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:letterSpacing="0.01"
+                android:singleLine="true"
                 android:text="@string/brand_name_short"
                 android:textColor="@color/text_primary"
                 android:textSize="26sp"
-                android:textStyle="bold"
-                android:singleLine="true"
-                android:letterSpacing="0.01" />
+                android:textStyle="bold" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:text="@string/brand_slogan"
+                android:textAlignment="center"
                 android:textColor="@color/text_secondary"
-                android:textSize="15sp"
-                android:textAlignment="center" />
+                android:textSize="15sp" />
 
             <TextView
                 android:id="@+id/messageBanner"
@@ -323,10 +324,10 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="@string/label_live_stream"
+                                android:textAllCaps="true"
                                 android:textColor="@color/text_muted"
                                 android:textSize="11sp"
-                                android:textStyle="bold"
-                                android:textAllCaps="true" />
+                                android:textStyle="bold" />
 
                             <TextView
                                 android:id="@+id/streamStatus"
@@ -348,10 +349,10 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="@string/label_data_sync"
+                                android:textAllCaps="true"
                                 android:textColor="@color/text_muted"
                                 android:textSize="11sp"
-                                android:textStyle="bold"
-                                android:textAllCaps="true" />
+                                android:textStyle="bold" />
 
                             <TextView
                                 android:id="@+id/syncStatus"
@@ -368,9 +369,9 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
+                        android:text="Live profile unavailable"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp"
-                        android:text="Live profile unavailable" />
+                        android:textSize="12sp" />
 
                     <TextView
                         android:id="@+id/uploadQueueStatus"
@@ -427,10 +428,10 @@
                             style="@style/Widget.BodyCam.OutlinedButton"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:text="@string/action_stop"
                             android:textColor="@color/danger"
-                            app:strokeColor="@color/danger"
                             android:visibility="gone"
-                            android:text="@string/action_stop" />
+                            app:strokeColor="@color/danger" />
                     </FrameLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>

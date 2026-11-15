@@ -23,7 +23,6 @@ import com.kriyanshtech.bodycam.session.repository.LiveSessionRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
 import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -116,7 +115,8 @@ class RecordingTranscriptServiceTest {
                 .thenReturn(Optional.of(transcript))
                 .thenReturn(Optional.empty());
         when(recordingTranscriptRepository.findById(transcriptId)).thenReturn(Optional.of(transcript));
-        when(recordingTranscriptRepository.save(any(RecordingTranscript.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(recordingTranscriptRepository.save(any(RecordingTranscript.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
         when(recordingAudioStorageService.loadChunkManifest(sessionId, recording.getObjectKey()))
                 .thenReturn(Optional.of(manifest));
         when(objectStorageService.download(manifest.chunks().getFirst().objectKey()))
@@ -158,6 +158,7 @@ class RecordingTranscriptServiceTest {
             }
         };
     }
+
     private AppProperties appProperties() {
         return new AppProperties(
                 null,
@@ -196,7 +197,8 @@ class RecordingTranscriptServiceTest {
         }
 
         @Override
-        public RecordingTranscriptGenerationResult generateAudio(Path sourceAudioPath, UUID recordingId, UUID transcriptId) {
+        public RecordingTranscriptGenerationResult generateAudio(Path sourceAudioPath, UUID recordingId,
+                UUID transcriptId) {
             audioGenerateCount++;
             return result();
         }
@@ -215,6 +217,3 @@ class RecordingTranscriptServiceTest {
         }
     }
 }
-
-
-

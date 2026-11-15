@@ -13,10 +13,6 @@
       "path": "frontend"
     },
     {
-      "name": "android-app",
-      "path": "android-app"
-    },
-    {
       "name": "infra",
       "path": "infra"
     },
@@ -38,6 +34,25 @@
     "ts.updateImportsOnFileMove.enabled": "always",
     "docker.showStartPage": false,
     "editor.tabSize": 2,
-    "editor.insertSpaces": true
+    "editor.insertSpaces": true,
+    "java.import.exclusions": [
+      "**/android-app",
+      "**/android-app/**",
+      "**/build/**",
+      "**/bin/**",
+      "**/.gradle/**"
+    ],
+    "java.diagnostic.filter": [
+      "**/android-app",
+      "**/android-app/**",
+      "**/build/**",
+      "**/bin/**",
+      "**/.gradle/**"
+    ],
+    "gradle.nestedProjects": false,
+    "java.gradle.buildServer.enabled": "off",
+    "files.exclude": {
+      "**/android-app/**": true
+    }
   }
 }

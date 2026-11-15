@@ -83,7 +83,8 @@ public class RecordingAudioStorageService {
                     rawObjectKey,
                     manifestKey,
                     manifest.chunks().size());
-            return new RecordingAudioUploadResult(rawObjectKey, manifestKey, manifest.chunks().size(), totalDurationMs(manifest));
+            return new RecordingAudioUploadResult(rawObjectKey, manifestKey, manifest.chunks().size(),
+                    totalDurationMs(manifest));
         } catch (Exception exception) {
             log.error("Failed to store chunked audio sessionId={} recordingId={}", sessionId, recordingId, exception);
             throw new IllegalStateException("Failed to store uploaded audio", exception);
@@ -134,7 +135,8 @@ public class RecordingAudioStorageService {
                 long frameCount = bytesRead / frameSize;
                 long startOffsetMs = Math.round((offsetFrames * 1000.0d) / audioFormat.getSampleRate());
                 long durationMs = Math.round((frameCount * 1000.0d) / audioFormat.getSampleRate());
-                Path chunkPath = Files.createTempFile("bodycam-audio-chunk-" + recordingStorageId + "-" + chunkIndex, ".wav");
+                Path chunkPath = Files.createTempFile("bodycam-audio-chunk-" + recordingStorageId + "-" + chunkIndex,
+                        ".wav");
                 try (var chunkInputStream = new javax.sound.sampled.AudioInputStream(
                         new ByteArrayInputStream(buffer, 0, bytesRead),
                         audioFormat,
@@ -179,9 +181,10 @@ public class RecordingAudioStorageService {
 
     private long totalDurationMs(RecordingAudioChunkManifest manifest) {
         return manifest.chunks().stream()
-                .mapToLong(RecordingAudioChunkManifestEntry::durationMs)
+                .mapToLong(mapToLong -> mapToLong.durationMs())
                 .sum();
     }
+
     private int chunkDurationSeconds() {
         if (appProperties == null || appProperties.transcript() == null) {
             return DEFAULT_CHUNK_DURATION_SECONDS;

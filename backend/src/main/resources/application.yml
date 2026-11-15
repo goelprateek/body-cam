@@ -18,9 +18,8 @@ spring:
       api-key: ${SPRING_AI_OPENAI_API_KEY:}
       chat:
         api-key: ${SPRING_AI_OPENAI_CHAT_API_KEY:${SPRING_AI_OPENAI_API_KEY:}}
-        options:
-          model: ${SPRING_AI_OPENAI_CHAT_MODEL:gpt-4o-mini}
-          temperature: ${SPRING_AI_OPENAI_CHAT_TEMPERATURE:0.2}
+        model: ${SPRING_AI_OPENAI_CHAT_MODEL:gpt-4o-mini}
+        temperature: ${SPRING_AI_OPENAI_CHAT_TEMPERATURE:0.2}
   servlet:
     multipart:
       max-file-size: ${APP_RECORDING_MAX_UPLOAD_SIZE:512MB}
