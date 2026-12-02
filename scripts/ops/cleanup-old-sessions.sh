@@ -22,7 +22,7 @@ Behavior:
   - targets only sessions whose status is ENDED
   - uses COALESCE(ended_at, created_at) as the retention cutoff anchor
   - deletes recording/session rows from Postgres
-  - deletes matching MinIO objects for those sessions
+  - deletes matching RustFS objects for those sessions
   - defaults to dry-run mode unless --apply is provided
 EOF
 }
@@ -106,9 +106,9 @@ set +a
 : "${POSTGRES_USER:?POSTGRES_USER is required}"
 : "${POSTGRES_DB:?POSTGRES_DB is required}"
 : "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
-: "${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}"
-: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}"
-: "${MINIO_BUCKET:?MINIO_BUCKET is required}"
+: "${RUSTFS_ACCESS_KEY:?RUSTFS_ACCESS_KEY is required}"
+: "${RUSTFS_SECRET_KEY:?RUSTFS_SECRET_KEY is required}"
+: "${RUSTFS_BUCKET:?RUSTFS_BUCKET is required}"
 
 psql_query() {
   local sql="${1:?sql is required}"
@@ -235,7 +235,7 @@ fi
 
 if [[ "${apply_changes}" != "true" ]]; then
   echo
-  echo "Dry run only. Re-run with --apply to remove the data and MinIO objects."
+  echo "Dry run only. Re-run with --apply to remove the data and RustFS objects."
   exit 0
 fi
 
@@ -253,29 +253,29 @@ else
 fi
 
 echo
-echo "Deleting MinIO objects from bucket ${MINIO_BUCKET}..."
+echo "Deleting RustFS objects from bucket ${RUSTFS_BUCKET}..."
 docker run --rm \
   --network "${private_network_name}" \
-  -e MINIO_ROOT_USER="${MINIO_ROOT_USER}" \
-  -e MINIO_ROOT_PASSWORD="${MINIO_ROOT_PASSWORD}" \
-  -e MINIO_BUCKET="${MINIO_BUCKET}" \
+  -e AWS_ACCESS_KEY_ID="${RUSTFS_ACCESS_KEY}" \
+  -e AWS_SECRET_ACCESS_KEY="${RUSTFS_SECRET_KEY}" \
+  -e AWS_DEFAULT_REGION="${RUSTFS_REGION:-us-east-1}" \
+  -e RUSTFS_BUCKET="${RUSTFS_BUCKET}" \
   -v "${session_ids_file}:/work/session_ids.txt:ro" \
   -v "${nonstandard_keys_file}:/work/nonstandard_keys.txt:ro" \
   --entrypoint /bin/sh \
-  minio/mc \
+  amazon/aws-cli \
   -lc '
     set -euo pipefail
-    mc alias set local http://minio:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null
 
     while IFS= read -r session_id; do
       [ -n "$session_id" ] || continue
-      mc rm --force --recursive "local/$MINIO_BUCKET/sessions/$session_id" || true
-      mc rm --force --recursive "local/$MINIO_BUCKET/exports/sessions/$session_id" || true
+      aws --endpoint-url http://rustfs:9000 s3 rm --recursive "s3://$RUSTFS_BUCKET/sessions/$session_id" || true
+      aws --endpoint-url http://rustfs:9000 s3 rm --recursive "s3://$RUSTFS_BUCKET/exports/sessions/$session_id" || true
     done < /work/session_ids.txt
 
     while IFS= read -r object_key; do
       [ -n "$object_key" ] || continue
-      mc rm --force "local/$MINIO_BUCKET/$object_key" || true
+      aws --endpoint-url http://rustfs:9000 s3 rm "s3://$RUSTFS_BUCKET/$object_key" || true
     done < /work/nonstandard_keys.txt
   '
 

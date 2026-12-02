@@ -14,6 +14,6 @@ app:
     url: ${LIVEKIT_URL:ws://localhost:7880}
     public-url: ${LIVEKIT_PUBLIC_URL:ws://localhost:7880}
   storage:
-    endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
-    public-url: ${MINIO_PUBLIC_URL:http://localhost:9000}
-    region: ${MINIO_REGION:us-east-1}
+    endpoint: ${RUSTFS_ENDPOINT:${MINIO_ENDPOINT:http://localhost:9000}}
+    public-url: ${RUSTFS_PUBLIC_URL:${MINIO_PUBLIC_URL:http://localhost:9000}}
+    region: ${RUSTFS_REGION:${MINIO_REGION:us-east-1}}

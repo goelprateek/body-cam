@@ -9,7 +9,7 @@ services:
     environment:
       DB_HOST: postgres
       LIVEKIT_URL: ws://livekit:7880
-      MINIO_ENDPOINT: http://minio:9000
+      RUSTFS_ENDPOINT: http://rustfs:9000
       TRANSCRIPT_FASTER_WHISPER_URL: http://faster-whisper:9000/v1/audio/transcriptions
       TRANSCRIPT_VOSK_URL: ws://vosk:2700
     ports:
@@ -19,7 +19,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio:
+      rustfs:
         condition: service_started
       livekit:
         condition: service_started

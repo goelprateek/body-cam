@@ -15,39 +15,40 @@ services:
       - livekit_config:/work
     restart: "no"
 
-  minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
+  rustfs:
+    image: rustfs/rustfs:latest
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
-      MINIO_SERVER_URL: https://${MINIO_DOMAIN}
-      MINIO_BROWSER_REDIRECT_URL: https://${MINIO_CONSOLE_DOMAIN}
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
     ports:
-      - "${MINIO_BIND_IP:-127.0.0.1}:${MINIO_PORT:-9000}:9000"
-      - "${MINIO_BIND_IP:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "${RUSTFS_BIND_IP:-127.0.0.1}:${RUSTFS_PORT:-9000}:9000"
+      - "${RUSTFS_BIND_IP:-127.0.0.1}:${RUSTFS_CONSOLE_PORT:-9001}:9001"
     volumes:
-      - minio_data:/data
+      - rustfs_data:/data
     networks:
       - private
       - proxy
     labels:
       - traefik.enable=true
       - traefik.docker.network=proxy
-      - traefik.http.routers.bodycam-minio.rule=Host(`${MINIO_DOMAIN}`)
-      - traefik.http.routers.bodycam-minio.entrypoints=websecure
-      - traefik.http.routers.bodycam-minio.tls=true
-      - traefik.http.routers.bodycam-minio.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-le}
-      - traefik.http.routers.bodycam-minio.service=bodycam-minio
-      - traefik.http.services.bodycam-minio.loadbalancer.server.port=9000
-      - traefik.http.routers.bodycam-minio-console.rule=Host(`${MINIO_CONSOLE_DOMAIN}`)
-      - traefik.http.routers.bodycam-minio-console.entrypoints=websecure
-      - traefik.http.routers.bodycam-minio-console.tls=true
-      - traefik.http.routers.bodycam-minio-console.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-le}
-      - traefik.http.routers.bodycam-minio-console.service=bodycam-minio-console
-      - traefik.http.services.bodycam-minio-console.loadbalancer.server.port=9001
+      - traefik.http.routers.bodycam-rustfs.rule=Host(`${RUSTFS_DOMAIN}`)
+      - traefik.http.routers.bodycam-rustfs.entrypoints=websecure
+      - traefik.http.routers.bodycam-rustfs.tls=true
+      - traefik.http.routers.bodycam-rustfs.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-le}
+      - traefik.http.routers.bodycam-rustfs.service=bodycam-rustfs
+      - traefik.http.services.bodycam-rustfs.loadbalancer.server.port=9000
+      - traefik.http.routers.bodycam-rustfs-console.rule=Host(`${RUSTFS_CONSOLE_DOMAIN}`)
+      - traefik.http.routers.bodycam-rustfs-console.entrypoints=websecure
+      - traefik.http.routers.bodycam-rustfs-console.tls=true
+      - traefik.http.routers.bodycam-rustfs-console.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-le}
+      - traefik.http.routers.bodycam-rustfs-console.service=bodycam-rustfs-console
+      - traefik.http.services.bodycam-rustfs-console.loadbalancer.server.port=9001
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health/ready"]
       interval: 15s
       timeout: 5s
       retries: 10

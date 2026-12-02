@@ -243,7 +243,7 @@ jobs:
 
           remote_env="$(
             ssh -p "${SSH_PORT}" "${SSH_USER}@${SSH_HOST}" \
-              "cd '${APP_DIR}' && grep -E '^(FRONTEND_DOMAIN|API_DOMAIN)=' '${DEPLOY_ENV_FILE}' || true"
+              "cd '${APP_DIR}' && grep -E '^(FRONTEND_DOMAIN|API_DOMAIN)=' '${DEPLOY_ENV_FILE}' | tr -d '\r' || true"
           )"
 
           while IFS='=' read -r key value; do
