@@ -7,6 +7,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { OperatorApiService } from '@features/operations/operator-api.service';
+import { RecordingMetadataRequest } from '@features/operations/operator.models';
 
 @Component({
   selector: 'app-audio-upload-page',
@@ -110,7 +111,8 @@ export class AudioUploadPageComponent {
 
     let sessionId: string | null = null;
     let recordingId: string | null = null;
-
+    const generateTranscript = this.shouldGenerateTranscript();
+    const openTranscriptReview = this.shouldOpenTranscriptReview();
     try {
       const session = await this.api.createSession({
         workerName,
@@ -118,21 +120,23 @@ export class AudioUploadPageComponent {
       });
       sessionId = session.id;
 
+      const detectedDurationSeconds = this.detectedDurationSeconds();
       const recording = await this.api.uploadAudioRecording(
         session.id,
         file,
-        this.detectedDurationSeconds()
+        detectedDurationSeconds,
+        this.audioTimelineMetadata(session.startedAt, detectedDurationSeconds)
       );
       recordingId = recording.id;
 
       await this.api.endSession(session.id);
 
-      if (this.shouldGenerateTranscript()) {
+      if (generateTranscript) {
         await this.api.generateRecordingTranscript(recording.id, null);
       }
 
       this.snackBar.open(
-        this.shouldGenerateTranscript()
+        generateTranscript
           ? 'Audio uploaded and transcript generation started.'
           : 'Audio uploaded successfully.',
         'Close',
@@ -141,12 +145,12 @@ export class AudioUploadPageComponent {
 
       this.resetForm();
 
-      if (sessionId && this.shouldOpenTranscriptReview()) {
+      if (sessionId && openTranscriptReview) {
         await this.router.navigate(['/recordings', sessionId, 'transcript-review']);
         return;
       }
 
-      if (sessionId && recordingId && this.shouldGenerateTranscript()) {
+      if (sessionId && recordingId && generateTranscript) {
         await this.router.navigate(['/recordings', sessionId, 'transcript-review']);
         return;
       }
@@ -168,6 +172,34 @@ export class AudioUploadPageComponent {
     }
   }
 
+
+  private audioTimelineMetadata(
+    sessionStartedAt: string | null,
+    durationSeconds: number | null
+  ): RecordingMetadataRequest | null {
+    if (durationSeconds == null || durationSeconds <= 0) {
+      return null;
+    }
+
+    const startedAt = sessionStartedAt ? new Date(sessionStartedAt) : new Date();
+    const startIso = Number.isNaN(startedAt.getTime()) ? new Date().toISOString() : startedAt.toISOString();
+    const durationMs = durationSeconds * 1000;
+    const endedAt = new Date(new Date(startIso).getTime() + durationMs).toISOString();
+
+    return {
+      capturedAt: startIso,
+      segmentSequence: 0,
+      segmentStartedAt: startIso,
+      segmentEndedAt: endedAt,
+      sessionElapsedStartMs: 0,
+      sessionElapsedEndMs: durationMs,
+      cameraFacing: 'audio-upload',
+      thermalEnabled: false,
+      sensorPayload: {
+        source: 'audio-upload'
+      }
+    };
+  }
   private resetForm(): void {
     this.selectedFile.set(null);
     this.selectedFileName.set('');

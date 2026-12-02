@@ -84,6 +84,21 @@ public class VoskRecordingTranscriptEngine implements RecordingTranscriptEngine 
         }
     }
 
+
+    @Override
+    public RecordingTranscriptGenerationResult generateAudio(Path sourceAudioPath, UUID recordingId, UUID transcriptId)
+            throws Exception {
+        log.info("Starting audio transcript engine recordingId={} transcriptId={} engine={} endpoint={}",
+                recordingId, transcriptId, ENGINE_NAME, configuredEndpoint());
+        try {
+            return transcribe(new ExtractedTranscriptAudio(sourceAudioPath, 0), recordingId, transcriptId);
+        } catch (Exception exception) {
+            log.error("Audio transcript engine failed recordingId={} transcriptId={} engine={}",
+                    recordingId, transcriptId, ENGINE_NAME, exception);
+            throw exception;
+        }
+    }
+
     private RecordingTranscriptGenerationResult transcribe(
             ExtractedTranscriptAudio extractedAudio,
             UUID recordingId,
@@ -129,13 +144,13 @@ public class VoskRecordingTranscriptEngine implements RecordingTranscriptEngine 
                     continue;
                 }
                 webSocket.sendBinary(ByteBuffer.wrap(buffer, 0, bytesRead), true).join();
-                collectSegment(listener.awaitMessage(), segments);
+                drainAvailableMessages(listener, segments);
             }
 
             log.info("Sending transcript engine EOF recordingId={} transcriptId={} engine={}",
                     recordingId, transcriptId, ENGINE_NAME);
             webSocket.sendText(EOF_MESSAGE, true).join();
-            collectSegment(listener.awaitMessage(), segments);
+            drainResponsesAfterEof(listener, segments);
             webSocket.sendClose(WebSocket.NORMAL_CLOSURE, "done").join();
 
             String fullText = RecordingTranscriptSupport.joinSegmentText(segments);
@@ -176,6 +191,31 @@ public class VoskRecordingTranscriptEngine implements RecordingTranscriptEngine 
         }
     }
 
+    private void drainAvailableMessages(VoskMessageCollector listener, List<TranscriptSegmentPayload> segments)
+            throws IOException {
+        while (true) {
+            String payload = listener.pollMessage(0, TimeUnit.MILLISECONDS);
+            if (payload == null) {
+                return;
+            }
+            collectSegment(payload, segments);
+        }
+    }
+
+    private void drainResponsesAfterEof(VoskMessageCollector listener, List<TranscriptSegmentPayload> segments)
+            throws IOException {
+        boolean receivedAnyMessage = false;
+        while (true) {
+            String payload = receivedAnyMessage
+                    ? listener.pollMessage(1, TimeUnit.SECONDS)
+                    : listener.pollMessage(30, TimeUnit.SECONDS);
+            if (payload == null) {
+                return;
+            }
+            receivedAnyMessage = true;
+            collectSegment(payload, segments);
+        }
+    }
     private BigDecimal averageConfidence(JsonNode wordsNode) {
         BigDecimal total = BigDecimal.ZERO;
         int count = 0;
@@ -224,6 +264,15 @@ public class VoskRecordingTranscriptEngine implements RecordingTranscriptEngine 
                     throw new IllegalStateException("Timed out waiting for Vosk transcription response");
                 }
                 return message;
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while waiting for Vosk transcription response", exception);
+            }
+        }
+
+        String pollMessage(long timeout, TimeUnit unit) {
+            try {
+                return queue.poll(timeout, unit);
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException("Interrupted while waiting for Vosk transcription response", exception);

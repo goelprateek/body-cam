@@ -1,6 +1,7 @@
 package com.kriyanshtech.bodycam
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.os.Build
@@ -24,6 +25,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.kriyanshtech.bodycam.databinding.ActivityMainBinding
 import kotlinx.coroutines.launch
+import com.kriyanshtech.bodycam.hardware.DeviceButtonReceiver
+import com.kriyanshtech.bodycam.remote.RemoteTriggerReceiver
 
 class MainActivity : ComponentActivity() {
 
@@ -63,11 +66,154 @@ class MainActivity : ComponentActivity() {
         requestNeededPermissions()
         bindActions()
         observeState()
+        handleIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
     }
 
     override fun onDestroy() {
         viewModel.unbindPreview()
         super.onDestroy()
+    }
+
+    private val buttonReceiver = DeviceButtonReceiver(object : DeviceButtonReceiver.Listener {
+        override fun onVideoKeyPressed(isLongPress: Boolean) {
+            handleHardwareRecordTrigger()
+        }
+
+        override fun onAudioKeyPressed(isLongPress: Boolean) {
+            viewModel.toggleNightVision()
+        }
+
+        override fun onSosKeyPressed(isLongPress: Boolean) {
+            viewModel.toggleStrobe()
+            Toast.makeText(this@MainActivity, "Emergency SOS Strobe Toggled", Toast.LENGTH_SHORT).show()
+        }
+
+        override fun onFnKeyPressed(isLongPress: Boolean) {
+            viewModel.toggleLaser()
+        }
+
+        override fun onPicKeyPressed(isLongPress: Boolean) {
+            Toast.makeText(this@MainActivity, "Snapshot key pressed", Toast.LENGTH_SHORT).show()
+        }
+
+        override fun onPttKeyChanged(isDown: Boolean) {
+            // Push-to-talk handler
+        }
+    })
+
+    private val remoteTriggerReceiver = RemoteTriggerReceiver(object : RemoteTriggerReceiver.Listener {
+        override fun onRemoteStartTriggered(payload: RemoteTriggerReceiver.RemoteStartPayload) {
+            handleRemoteStart(payload)
+        }
+
+        override fun onRemoteStopTriggered() {
+            if (viewModel.uiState.value.isStreaming) {
+                viewModel.stopSession()
+            }
+        }
+    })
+
+    override fun onStart() {
+        super.onStart()
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                buttonReceiver,
+                DeviceButtonReceiver.createIntentFilter(),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                remoteTriggerReceiver,
+                RemoteTriggerReceiver.createIntentFilter(),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        }
+    }
+
+    override fun onStop() {
+        runCatching { unregisterReceiver(buttonReceiver) }
+        runCatching { unregisterReceiver(remoteTriggerReceiver) }
+        super.onStop()
+    }
+
+    private fun handleHardwareRecordTrigger() {
+        val state = viewModel.uiState.value
+        if (state.isStreaming) {
+            viewModel.stopSession()
+            return
+        }
+
+        // Strict Check 1: User MUST be authenticated/logged in
+        if (state.user == null) {
+            Toast.makeText(this, "Please sign in before starting a recording session", Toast.LENGTH_LONG).show()
+            binding.usernameInput.requestFocus()
+            return
+        }
+
+        // Strict Check 2: Reference number MUST be manually filled by user (no auto-fill)
+        val refNumber = state.referenceNumber.trim()
+        if (refNumber.isBlank()) {
+            Toast.makeText(this, "Reference number is required. Please enter it manually.", Toast.LENGTH_LONG).show()
+            binding.referenceNumberInput.requestFocus()
+            ensureReferenceFieldVisible(binding.referenceNumberInput)
+            return
+        }
+
+        if (!hasAllPermissions()) {
+            requestNeededPermissions()
+            return
+        }
+
+        viewModel.startSession()
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val payload = RemoteTriggerReceiver.parsePayload(intent) ?: return
+        handleRemoteStart(payload)
+    }
+
+    private fun handleRemoteStart(payload: RemoteTriggerReceiver.RemoteStartPayload) {
+        val state = viewModel.uiState.value
+
+        // Strict Check: User MUST be signed in
+        if (state.user == null) {
+            Toast.makeText(
+                this,
+                "Remote trigger received for '${payload.referenceNumber}', but camera is not signed in.",
+                Toast.LENGTH_LONG
+            ).show()
+            binding.usernameInput.requestFocus()
+            return
+        }
+
+        // Populate the reference number sent from external device
+        viewModel.updateReferenceNumber(payload.referenceNumber)
+        binding.referenceNumberInput.setText(payload.referenceNumber)
+        binding.referenceNumberInput.setSelection(payload.referenceNumber.length)
+
+        Toast.makeText(
+            this,
+            "Remote reference loaded: ${payload.referenceNumber}",
+            Toast.LENGTH_SHORT
+        ).show()
+
+        // Auto-start recording if requested and not already streaming
+        if (payload.autoStart && !state.isStreaming) {
+            if (!hasAllPermissions()) {
+                requestNeededPermissions()
+                return
+            }
+            viewModel.startSession()
+        }
     }
 
     private fun bindActions() {
@@ -138,6 +284,19 @@ class MainActivity : ComponentActivity() {
 
         binding.flipCameraIcon.setOnClickListener {
             viewModel.flipCamera()
+        }
+
+        binding.btnHardwareLaser.setOnClickListener {
+            viewModel.toggleLaser()
+        }
+        binding.btnHardwareNightVision.setOnClickListener {
+            viewModel.toggleNightVision()
+        }
+        binding.btnHardwareStrobe.setOnClickListener {
+            viewModel.toggleStrobe()
+        }
+        binding.btnHardwareTorch.setOnClickListener {
+            viewModel.toggleTorch()
         }
     }
 
@@ -244,6 +403,58 @@ class MainActivity : ComponentActivity() {
         if (binding.sessionLayout.visibility != (if (state.user != null) View.VISIBLE else View.GONE)) {
             binding.sessionLayout.visibility = if (state.user != null) View.VISIBLE else View.GONE
         }
+
+        // Hardware quick controls state
+        binding.btnHardwareLaser.apply {
+            text = if (state.laserActive) "Laser: ON" else "Laser"
+            isSelected = state.laserActive
+            if (state.laserActive) {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.danger))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_inverse))
+            } else {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, android.R.color.transparent))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            }
+        }
+        binding.btnHardwareNightVision.apply {
+            text = if (state.nightVisionActive) "IR: ON" else "Night Vision"
+            isSelected = state.nightVisionActive
+            if (state.nightVisionActive) {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.brand_primary))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_inverse))
+            } else {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, android.R.color.transparent))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            }
+        }
+        binding.btnHardwareStrobe.apply {
+            text = if (state.strobeActive) "Strobe: ON" else "Strobe"
+            isSelected = state.strobeActive
+            if (state.strobeActive) {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.danger))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_inverse))
+            } else {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, android.R.color.transparent))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            }
+        }
+        binding.btnHardwareTorch.apply {
+            text = if (state.torchActive) "Torch: ON" else "Flashlight"
+            isSelected = state.torchActive
+            if (state.torchActive) {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.brand_primary_dark))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_inverse))
+            } else {
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, android.R.color.transparent))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            }
+        }
+        if (!state.hardwareDeviceSn.isNullOrBlank()) {
+            binding.hardwareSnText.text = "S/N: ${state.hardwareDeviceSn}"
+            binding.hardwareSnText.visibility = View.VISIBLE
+        } else {
+            binding.hardwareSnText.visibility = View.GONE
+        }
     }
 
     private fun startTimer() {
@@ -316,5 +527,48 @@ class MainActivity : ComponentActivity() {
         if (denied.isNotEmpty()) {
             permissionLauncher.launch(denied.toTypedArray())
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        when (keyCode) {
+            KeyEvent.KEYCODE_CAMERA,
+            KeyEvent.KEYCODE_BUTTON_1 -> {
+                if (event?.repeatCount == 0) {
+                    handleHardwareRecordTrigger()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_F1,
+            KeyEvent.KEYCODE_BUTTON_2 -> {
+                if (event?.repeatCount == 0) {
+                    viewModel.toggleLaser()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_F2,
+            KeyEvent.KEYCODE_BUTTON_3,
+            KeyEvent.KEYCODE_EXPLORER -> {
+                if (event?.repeatCount == 0) {
+                    viewModel.toggleNightVision()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_F3,
+            KeyEvent.KEYCODE_BUTTON_4 -> {
+                if (event?.repeatCount == 0) {
+                    viewModel.toggleStrobe()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_FOCUS,
+            KeyEvent.KEYCODE_CALL -> {
+                if (event?.repeatCount == 0) {
+                    viewModel.toggleTorch()
+                }
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+
     }
 }

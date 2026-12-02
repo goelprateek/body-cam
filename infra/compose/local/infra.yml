@@ -5,7 +5,7 @@ services:
       - bash
       - /repo/scripts/deploy/render-livekit-config.sh
       - /repo
-      - infra/.env.local
+      - .env.local
       - backend/.env.local
       - /work/livekit.yaml
     volumes:
@@ -40,12 +40,14 @@ services:
       faster-whisper-model-sync:
         condition: service_completed_successfully
     environment:
-      WHISPER_MODEL: ${TRANSCRIPT_MODEL:-base}
+      WHISPER_MODEL: ${TRANSCRIPT_MODEL:-medium}
       WHISPER_LANGUAGE: ${TRANSCRIPT_LANGUAGE:-auto}
       WHISPER_DEVICE: ${TRANSCRIPT_DEVICE:-cpu}
       WHISPER_COMPUTE_TYPE: ${TRANSCRIPT_COMPUTE_TYPE:-int8}
       WHISPER_THREADS: ${TRANSCRIPT_THREADS:-2}
       WHISPER_LOCAL_ONLY: ${TRANSCRIPT_LOCAL_ONLY:-true}
+      HF_TOKEN: ${HF_TOKEN:-}
+      HUGGING_FACE_HUB_TOKEN: ${HF_TOKEN:-}
     ports:
       - "${TRANSCRIPT_PORT:-9000}:9000"
     volumes:
@@ -64,13 +66,16 @@ services:
 
   faster-whisper-model-sync:
     image: ${TRANSCRIPT_IMAGE:-hwdsl2/whisper-server:latest}
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+      HUGGING_FACE_HUB_TOKEN: ${HF_TOKEN:-}
     command:
       - /bin/sh
       - -lc
       - |
         unset WHISPER_LOCAL_ONLY
 
-        MODEL="${TRANSCRIPT_MODEL:-base}";
+        MODEL="${TRANSCRIPT_MODEL:-medium}";
         CACHE_MATCH=$$(find /var/lib/whisper -maxdepth 1 -type d -name "models--Systran--faster-whisper-$${MODEL}*" | head -n 1);
         if [ -n "$${CACHE_MATCH}" ]; then
           echo "Whisper model cache already present for $${MODEL} at $${CACHE_MATCH}";
@@ -79,6 +84,29 @@ services:
         whisper_manage --downloadmodel "$${MODEL}"
     volumes:
       - transcript_data:/var/lib/whisper
+    restart: "no"
+
+
+  faster-whisper-warmup:
+    image: ${TRANSCRIPT_IMAGE:-hwdsl2/whisper-server:latest}
+    depends_on:
+      faster-whisper:
+        condition: service_healthy
+    volumes:
+      - ../../../:/repo:ro
+    command:
+      - python3
+      - /repo/scripts/ops/transcript-warmup.py
+      - --url
+      - http://faster-whisper:9000/v1/audio/transcriptions
+      - --model
+      - ${TRANSCRIPT_MODEL:-medium}
+      - --language
+      - ${TRANSCRIPT_LANGUAGE:-auto}
+      - --task
+      - ${TRANSCRIPT_FASTER_WHISPER_TASK:-transcribe}
+      - --timeout
+      - "120"
     restart: "no"
 
   vosk:

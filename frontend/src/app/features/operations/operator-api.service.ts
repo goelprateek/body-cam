@@ -13,6 +13,7 @@ import {
   RecordingArchiveSessionResponse,
   RecordingInvestigationSearchResponse,
   RecordingPlaybackResponse,
+  RecordingMetadataRequest,
   RecordingResponse,
   RecordingTranscriptResponse,
   SessionRecordingExportResponse,
@@ -301,12 +302,16 @@ export class OperatorApiService {
   async uploadAudioRecording(
     sessionId: string,
     file: File,
-    durationSeconds: number | null
+    durationSeconds: number | null,
+    metadata: RecordingMetadataRequest | null = null
   ): Promise<RecordingResponse> {
     const formData = new FormData();
     formData.append('sessionId', sessionId);
     if (durationSeconds != null && durationSeconds > 0) {
       formData.append('durationSeconds', String(durationSeconds));
+    }
+    if (metadata) {
+      formData.append('metadata', JSON.stringify(metadata));
     }
     formData.append('file', file, file.name);
 

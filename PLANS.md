@@ -17,6 +17,7 @@
 | 5 | Stabilization | `In Progress` | Reliability hardening is ongoing through later recording and transcript phases. |
 | 6 | Continuous Session Recording | `Implemented` first slice | Session timeline metadata, backend timeline APIs, continuous playback, and async export packaging are implemented. Merged session artifacts remain optional future work. |
 | 7 | Recording And Transcript Robustness | `Partially Implemented` | Async transcript jobs, idempotent ingest, integrity states, queue visibility, session transcript search, and `10s` segments are implemented. A dedicated transcript assembly stage still remains to be added. |
+| 8 | Bodycam Hardware & Button Controls | `Implemented` | MCS8 OEM PolicyManager stubs, safe DeviceHardwareManager abstraction, on-screen quick action buttons, and physical hardware key mappings. |
 
 # Phase 1 - Infrastructure
 
@@ -155,3 +156,21 @@ Success Criteria:
 - duplicate segment uploads do not corrupt session ordering
 - operators can distinguish complete sessions from partial or gap-filled sessions
 - the system is ready for a production engine swap without changing the user-facing transcript model
+
+---
+
+# Phase 8 - Bodycam Hardware & Button Controls
+
+Objective:
+- integrate body-worn camera vendor MDM interfaces (`mcs8.mdm.PolicyManager`)
+- provide on-screen quick action controls for field officers (Laser, Night Vision IR + IR Cut, Warning Strobe, Torch/Flashlight)
+- intercept physical device hardware keys (`KEYCODE_CAMERA`, `KEYCODE_BUTTON_1..4`, `KEYCODE_F1..F3`, `KEYCODE_EXPLORER`)
+- surface hardware telemetry like device Serial Number (`getDeviceSn()`)
+- auto-sync device indicator pilot lamp with recording stream state
+
+Success Criteria:
+- `mcs8.mdm.PolicyManager` stubs link cleanly during Gradle builds and bind to system framework at runtime
+- safe runtime wrapper guards non-OEM devices and emulators against crashes
+- physical bodycam buttons trigger recording sessions and hardware lights
+- hardware quick-action buttons display active state in the dashboard UI
+

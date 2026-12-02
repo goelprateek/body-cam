@@ -22,10 +22,12 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import retrofit2.HttpException
+import com.kriyanshtech.bodycam.hardware.DeviceHardwareManager
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val authStore = AuthStore(application)
+    private val hardwareManager = DeviceHardwareManager(application)
     private val repository = BackendRepository(authStore)
     private var captureService: CaptureService? = null
     private var previewView: PreviewView? = null
@@ -83,6 +85,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         } ?: "",
                         activeSessionId = runtime.sessionId
                     )
+                    hardwareManager.setPilotLamp(runtime.isStreaming)
+                    hardwareManager.setKioskMode(runtime.isStreaming)
+
                 }
             }
         }
@@ -97,6 +102,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         Intent(application, CaptureService::class.java).also { intent ->
             application.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+        }
+
+        val hwSn = hardwareManager.getDeviceSerialNumber()
+        if (!hwSn.isNullOrBlank()) {
+            _uiState.value = _uiState.value.copy(hardwareDeviceSn = hwSn)
+        }
+
+        viewModelScope.launch {
+            hardwareManager.laserActive.collect { active ->
+                _uiState.value = _uiState.value.copy(laserActive = active)
+            }
+        }
+        viewModelScope.launch {
+            hardwareManager.nightVisionActive.collect { active ->
+                _uiState.value = _uiState.value.copy(nightVisionActive = active)
+            }
+        }
+        viewModelScope.launch {
+            hardwareManager.strobeActive.collect { active ->
+                _uiState.value = _uiState.value.copy(strobeActive = active)
+            }
+        }
+        viewModelScope.launch {
+            hardwareManager.torchActive.collect { active ->
+                _uiState.value = _uiState.value.copy(torchActive = active)
+            }
         }
     }
 
@@ -113,6 +144,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setHighQualityMode(highQuality: Boolean) {
         _uiState.value = _uiState.value.copy(highQualityMode = highQuality)
     }
+
+    fun toggleLaser(): Boolean = hardwareManager.toggleLaser()
+    fun toggleNightVision(): Boolean = hardwareManager.toggleNightVision()
+    fun toggleStrobe(): Boolean = hardwareManager.toggleStrobe()
+    fun toggleTorch(): Boolean = hardwareManager.toggleTorch()
+
 
     fun updateReferenceNumber(referenceNumber: String) {
         val error = if (referenceNumber.isBlank()) "Reference number is required" else null
@@ -319,6 +356,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        hardwareManager.turnOffAllPeripherals()
         if (isBound) {
             getApplication<Application>().unbindService(serviceConnection)
             isBound = false

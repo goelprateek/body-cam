@@ -28,6 +28,7 @@
                 </option>
               }
             </select>
+            <span class="subtle-text">Selected for next run: {{ selectedEngine() || 'Default' }}</span>
           </label>
         }
 
@@ -64,7 +65,7 @@
         <div class="summary-tile summary-tile-status">
           <span class="summary-label">Session Status</span>
           <strong>{{ statusLabel(transcript()?.status) }}</strong>
-          <span class="summary-subtle">Current engine: {{ selectedEngine() || 'Default' }}</span>
+          <span class="summary-subtle">Selected for next run: {{ selectedEngine() || 'Default' }}</span>
         </div>
         <div class="summary-tile">
           <span class="summary-label">Ready</span>

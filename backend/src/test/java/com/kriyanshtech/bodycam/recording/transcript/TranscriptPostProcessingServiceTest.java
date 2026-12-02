@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -78,6 +79,24 @@ class TranscriptPostProcessingServiceTest {
         assertEquals(3, processed.segments().size());
         assertEquals(BigDecimal.valueOf(0.0).setScale(2), processed.segments().get(0).startSeconds());
         assertEquals(BigDecimal.valueOf(5.2).setScale(2), processed.segments().get(2).endSeconds());
+    }
+
+    @Test
+    void finalizationAllowsLowDiversityFasterWhisperOutput() {
+        RecordingTranscriptGenerationResult result = new RecordingTranscriptGenerationResult(
+                "faster-whisper",
+                "model",
+                "en-ZA",
+                null,
+                List.of(
+                        segment("the the the", 0.0, 10.0),
+                        segment("the the the", 10.1, 35.0)));
+
+        List<TranscriptSegmentPayload> punctuated = service.punctuate(result);
+        ProcessedTranscriptResult processed = assertDoesNotThrow(
+                () -> service.finalizeTranscript(result, punctuated));
+
+        assertEquals(1, processed.segments().size());
     }
 
     private TranscriptSegmentPayload segment(String text, double start, double end) {

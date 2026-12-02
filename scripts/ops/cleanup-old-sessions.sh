@@ -4,7 +4,7 @@ set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="${APP_DIR:-$(cd "${script_dir}/../.." && pwd)}"
-production_env_file="${PRODUCTION_ENV_FILE:-infra/.env.prod}"
+production_env_file="${PRODUCTION_ENV_FILE:-.env.prod}"
 backend_env_file="${BACKEND_ENV_FILE:-backend/.env.prod}"
 compose_file="${repo_root}/infra/docker-compose.prod.yml"
 sql_cleanup_file="${repo_root}/scripts/db/cleanup-old-sessions.sql"

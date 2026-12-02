@@ -16,5 +16,6 @@ This directory holds the project-facing documentation for the `body-cam` MVP.
 4. `architecture/transcript-integration-phased.md`
 5. `architecture/continuous-session-recording-phased.md`
 6. `architecture/recording-transcript-roadmap.md`
-7. `flows/live-session-flow.md`
-8. `flows/recording-sync-flow.md`
+7. `architecture/upgrade-to-enterprise-plan.md`
+8. `flows/live-session-flow.md`
+9. `flows/recording-sync-flow.md`

@@ -78,6 +78,25 @@ export interface PublicSessionInviteResponse {
   expiresAt: string;
 }
 
+
+export interface RecordingMetadataRequest {
+  capturedAt?: string | null;
+  segmentSequence: number;
+  segmentStartedAt?: string | null;
+  segmentEndedAt?: string | null;
+  sessionElapsedStartMs: number;
+  sessionElapsedEndMs: number;
+  latitude?: string | null;
+  longitude?: string | null;
+  altitudeMeters?: string | null;
+  locationAccuracyMeters?: string | null;
+  cameraFacing?: string | null;
+  thermalEnabled?: boolean | null;
+  thermalMinC?: string | null;
+  thermalMaxC?: string | null;
+  thermalAvgC?: string | null;
+  sensorPayload?: unknown;
+}
 export interface RecordingMetadataResponse {
   capturedAt: string | null;
   segmentSequence: number | null;

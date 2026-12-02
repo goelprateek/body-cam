@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
 
+@RequestMapping("/api")
 @RestController
 public class SessionInviteController {
     private static final Logger log = LoggerFactory.getLogger(SessionInviteController.class);
@@ -30,42 +31,39 @@ public class SessionInviteController {
         this.sessionService = sessionService;
     }
 
-    @PostMapping("/api/sessions/{sessionId}/invites")
+    @PostMapping("/sessions/{sessionId}/invites")
     public ResponseEntity<SessionInviteResponse> createInvite(
             @PathVariable("sessionId") UUID sessionId,
-            @Valid @RequestBody(required = false) CreateSessionInviteRequest request
-    ) {
+            @Valid @RequestBody(required = false) CreateSessionInviteRequest request) {
         String participantRole = request != null ? request.participantRole() : null;
         log.info("Received session invite create request sessionId={} participantRole={}", sessionId, participantRole);
         return ResponseEntity.ok(sessionService.createInvite(sessionId, participantRole));
     }
 
-    @DeleteMapping("/api/sessions/{sessionId}/invites/{inviteId}")
+    @DeleteMapping("/sessions/{sessionId}/invites/{inviteId}")
     public ResponseEntity<Void> revokeInvite(
             @PathVariable("sessionId") UUID sessionId,
-            @PathVariable("inviteId") UUID inviteId
-    ) {
+            @PathVariable("inviteId") UUID inviteId) {
         log.info("Received session invite revoke request sessionId={} inviteId={}", sessionId, inviteId);
         sessionService.revokeInvite(sessionId, inviteId);
         return ResponseEntity.noContent().build();
     }
 
-    @GetMapping("/api/session-invites/{inviteToken}")
+    @GetMapping("/session-invites/{inviteToken}")
     public ResponseEntity<PublicSessionInviteResponse> getInvite(@PathVariable("inviteToken") String inviteToken) {
-        log.info("Received session invite lookup tokenPrefix={}", inviteToken.substring(0, Math.min(inviteToken.length(), 8)));
+        log.info("Received session invite lookup tokenPrefix={}",
+                inviteToken.substring(0, Math.min(inviteToken.length(), 8)));
         return ResponseEntity.ok(sessionService.getInvite(inviteToken));
     }
 
-    @PostMapping("/api/session-invites/{inviteToken}/join-token")
+    @PostMapping("/session-invites/{inviteToken}/join-token")
     public ResponseEntity<LiveKitTokenResponse> joinInvite(
             @PathVariable("inviteToken") String inviteToken,
-            @Valid @RequestBody JoinSessionInviteRequest request
-    ) {
+            @Valid @RequestBody JoinSessionInviteRequest request) {
         log.info(
                 "Received public invite join token request tokenPrefix={} participantName={}",
                 inviteToken.substring(0, Math.min(inviteToken.length(), 8)),
-                request.participantName()
-        );
+                request.participantName());
         return ResponseEntity.ok(sessionService.joinInvite(inviteToken, request));
     }
 }

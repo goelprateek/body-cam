@@ -16,27 +16,6 @@
         </encoder>
     </appender>
 
-    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
-        <file>${LOG_FILE}</file>
-        <append>true</append>
-        <encoder>
-            <pattern>${FILE_PATTERN}</pattern>
-        </encoder>
-        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
-            <fileNamePattern>${LOG_PATH}/archive/${appName}.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
-            <maxFileSize>${LOG_MAX_FILE_SIZE:-10MB}</maxFileSize>
-            <maxHistory>${LOG_MAX_HISTORY:-14}</maxHistory>
-            <totalSizeCap>${LOG_TOTAL_SIZE_CAP:-1GB}</totalSizeCap>
-        </rollingPolicy>
-    </appender>
-
-    <appender name="ASYNC_FILE" class="ch.qos.logback.classic.AsyncAppender">
-        <queueSize>${LOG_ASYNC_QUEUE_SIZE:-512}</queueSize>
-        <discardingThreshold>0</discardingThreshold>
-        <neverBlock>true</neverBlock>
-        <appender-ref ref="FILE"/>
-    </appender>
-
     <springProfile name="local">
         <logger name="com.kriyanshtech.bodycam" level="${APP_LOG_LEVEL}"/>
         <logger name="org.springframework.security" level="INFO"/>
@@ -47,6 +26,27 @@
     </springProfile>
 
     <springProfile name="!local">
+        <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+            <file>${LOG_FILE}</file>
+            <append>true</append>
+            <encoder>
+                <pattern>${FILE_PATTERN}</pattern>
+            </encoder>
+            <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+                <fileNamePattern>${LOG_PATH}/archive/${appName}.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+                <maxFileSize>${LOG_MAX_FILE_SIZE:-10MB}</maxFileSize>
+                <maxHistory>${LOG_MAX_HISTORY:-14}</maxHistory>
+                <totalSizeCap>${LOG_TOTAL_SIZE_CAP:-1GB}</totalSizeCap>
+            </rollingPolicy>
+        </appender>
+
+        <appender name="ASYNC_FILE" class="ch.qos.logback.classic.AsyncAppender">
+            <queueSize>${LOG_ASYNC_QUEUE_SIZE:-512}</queueSize>
+            <discardingThreshold>0</discardingThreshold>
+            <neverBlock>true</neverBlock>
+            <appender-ref ref="FILE"/>
+        </appender>
+
         <logger name="com.kriyanshtech.bodycam" level="${APP_LOG_LEVEL}"/>
         <logger name="org.springframework.security" level="INFO"/>
         <logger name="org.hibernate.SQL" level="WARN"/>

@@ -51,6 +51,7 @@ public record AppProperties(
             String languageCode,
             long pollDelayMs,
             int maxRetryCount,
+            int audioChunkDurationSeconds,
             FasterWhisper fasterWhisper,
             Summary summary
     ) {

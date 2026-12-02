@@ -36,6 +36,8 @@ public class RecordingTranscriptAudioExtractor {
 
         try (FFmpegFrameGrabber grabber = new FFmpegFrameGrabber(sourceVideoPath.toFile())) {
             grabber.start();
+            long sourceDurationMicros = grabber.getLengthInTime();
+            double sourceDurationSeconds = sourceDurationMicros > 0 ? sourceDurationMicros / 1_000_000.0d : -1.0d;
             if (grabber.getAudioChannels() <= 0) {
                 throw new IllegalStateException("Recording does not contain an audio stream for transcript generation");
             }
@@ -99,13 +101,19 @@ public class RecordingTranscriptAudioExtractor {
             }
 
             writeWaveFile(rawPcmPath, outputAudioPath, pcmByteCount);
+            double outputDurationSeconds = observedSampleRate > 0 && observedChannels > 0
+                    ? (pcmByteCount / 2.0d) / observedSampleRate / observedChannels
+                    : -1.0d;
             log.info(
-                    "Extracted transcript audio transcriptId={} inputSampleRate={} inputChannels={} outputSampleRate={} outputChannels={}",
+                    "Extracted transcript audio transcriptId={} sourceDurationSeconds={} outputDurationSeconds={} inputSampleRate={} inputChannels={} outputSampleRate={} outputChannels={} pcmBytes={}",
                     transcriptId,
+                    sourceDurationSeconds,
+                    outputDurationSeconds,
                     observedSampleRate,
                     observedChannels,
                     TARGET_SAMPLE_RATE,
-                    TARGET_CHANNELS);
+                    TARGET_CHANNELS,
+                    pcmByteCount);
             return new ExtractedTranscriptAudio(outputAudioPath, TARGET_SAMPLE_RATE);
         } catch (Exception exception) {
             log.error("Transcript audio extraction failed transcriptId={} source={}", transcriptId, sourceVideoPath, exception);

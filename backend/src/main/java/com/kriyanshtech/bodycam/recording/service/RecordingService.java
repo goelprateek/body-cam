@@ -75,6 +75,7 @@ public class RecordingService {
     private final RecordingMetadataRepository recordingMetadataRepository;
     private final LiveSessionRepository liveSessionRepository;
     private final ObjectStorageService objectStorageService;
+    private final RecordingAudioStorageService recordingAudioStorageService;
     private final RecordingRetentionService recordingRetentionService;
     private final CreatedAtUuidCursorCodec cursorCodec;
     private final ObjectMapper objectMapper;
@@ -84,12 +85,14 @@ public class RecordingService {
             RecordingMetadataRepository recordingMetadataRepository,
             LiveSessionRepository liveSessionRepository,
             ObjectStorageService objectStorageService,
+            RecordingAudioStorageService recordingAudioStorageService,
             RecordingRetentionService recordingRetentionService,
             CreatedAtUuidCursorCodec cursorCodec, ObjectMapper objectMapper) {
         this.recordingAssetRepository = recordingAssetRepository;
         this.recordingMetadataRepository = recordingMetadataRepository;
         this.liveSessionRepository = liveSessionRepository;
         this.objectStorageService = objectStorageService;
+        this.recordingAudioStorageService = recordingAudioStorageService;
         this.recordingRetentionService = recordingRetentionService;
         this.cursorCodec = cursorCodec;
         this.objectMapper = objectMapper;
@@ -164,12 +167,10 @@ public class RecordingService {
                 .toList();
         log.info("Building session recording timeline sessionId={} segmentCount={}", sessionId, recordings.size());
 
-        List<SessionRecordingTimelineSegmentResponse> segments = recordings.stream()
-                .map(this::mapTimelineSegment)
-                .toList();
+        List<SessionRecordingTimelineSegmentResponse> segments = mapTimelineSegments(recordings);
 
         Long totalDurationMs = segments.stream()
-                .map(SessionRecordingTimelineSegmentResponse::sessionElapsedEndMs)
+                .map(sess -> sess.sessionElapsedEndMs())
                 .filter(value -> value != null && value >= 0)
                 .max(Long::compareTo)
                 .orElseGet(() -> estimateTotalDurationMs(segments));
@@ -321,28 +322,80 @@ public class RecordingService {
             }
         }
 
-        String extension = extensionFor(file.getOriginalFilename(), file.getContentType());
-        String objectKey = "sessions/%s/audio/%s%s".formatted(sessionId, UUID.randomUUID(), extension);
+        UUID recordingId = UUID.randomUUID();
+        RecordingAudioUploadResult audioUploadResult = recordingAudioStorageService.storeUploadedAudio(
+                sessionId,
+                recordingId,
+                file);
+        Integer effectiveDurationSeconds = durationSeconds != null && durationSeconds > 0
+                ? durationSeconds
+                : durationSecondsFromMillis(audioUploadResult.durationMs());
+        RecordingMetadataRequest effectiveMetadata = metadata != null
+                ? metadata
+                : defaultAudioMetadata(session, effectiveDurationSeconds, audioUploadResult.durationMs());
+        if (effectiveMetadata != null) {
+            validateUploadMetadata(effectiveMetadata);
+        }
+
         log.info(
-                "Uploading audio recording for sessionId={} originalFilename={} sizeBytes={} contentType={} durationSeconds={} metadataPresent={} objectKey={} idempotencyKey={}",
+                "Uploading audio recording for sessionId={} originalFilename={} sizeBytes={} contentType={} durationSeconds={} metadataPresent={} rawObjectKey={} chunkManifestKey={} chunkDurationMs={} idempotencyKey={}",
                 sessionId,
                 file.getOriginalFilename(),
                 file.getSize(),
                 file.getContentType(),
-                durationSeconds,
-                metadata != null,
-                objectKey,
+                effectiveDurationSeconds,
+                effectiveMetadata != null,
+                audioUploadResult.rawObjectKey(),
+                audioUploadResult.chunkManifestKey(),
+                audioUploadResult.durationMs(),
                 idempotencyKey);
 
-        uploadObject(sessionId, objectKey, file, "audio clip");
-
         return saveRecording(
+                recordingId,
                 session,
-                objectKey,
+                audioUploadResult.rawObjectKey(),
                 idempotencyKey,
                 null,
-                durationSeconds,
-                metadata);
+                effectiveDurationSeconds,
+                effectiveMetadata);
+    }
+
+    private RecordingMetadataRequest defaultAudioMetadata(
+            LiveSession session,
+            Integer durationSeconds,
+            long durationMs) {
+        long timelineEndMs = durationMs > 0
+                ? durationMs
+                : durationSeconds == null || durationSeconds <= 0 ? 0L : durationSeconds * 1000L;
+        if (timelineEndMs <= 0) {
+            return null;
+        }
+
+        Instant startedAt = session.getStartedAt() != null ? session.getStartedAt() : Instant.now();
+        return new RecordingMetadataRequest(
+                startedAt,
+                0,
+                startedAt,
+                startedAt.plusMillis(timelineEndMs),
+                0L,
+                timelineEndMs,
+                null,
+                null,
+                null,
+                null,
+                "audio-upload",
+                false,
+                null,
+                null,
+                null,
+                null);
+    }
+
+    private Integer durationSecondsFromMillis(long durationMs) {
+        if (durationMs <= 0) {
+            return null;
+        }
+        return Math.toIntExact(Math.max(1L, Math.round(durationMs / 1000.0d)));
     }
 
     private void validateUploadMetadata(RecordingMetadataRequest metadata) {
@@ -400,8 +453,26 @@ public class RecordingService {
             String playbackUrl,
             Integer durationSeconds,
             RecordingMetadataRequest metadata) {
+        return saveRecording(
+                UUID.randomUUID(),
+                session,
+                objectKey,
+                idempotencyKey,
+                playbackUrl,
+                durationSeconds,
+                metadata);
+    }
+
+    private RecordingResponse saveRecording(
+            UUID recordingId,
+            LiveSession session,
+            String objectKey,
+            String idempotencyKey,
+            String playbackUrl,
+            Integer durationSeconds,
+            RecordingMetadataRequest metadata) {
         RecordingAsset recordingAsset = new RecordingAsset();
-        recordingAsset.setId(UUID.randomUUID());
+        recordingAsset.setId(recordingId);
         recordingAsset.setSession(session);
         recordingAsset.setObjectKey(objectKey);
         recordingAsset.setIdempotencyKey(idempotencyKey);
@@ -589,21 +660,76 @@ public class RecordingService {
                 resolveSessionTranscriptStatus(latestFirstRecordings));
     }
 
-    private SessionRecordingTimelineSegmentResponse mapTimelineSegment(RecordingAsset asset) {
+    private List<SessionRecordingTimelineSegmentResponse> mapTimelineSegments(List<RecordingAsset> recordings) {
+        List<SessionRecordingTimelineSegmentResponse> segments = new ArrayList<>();
+        long fallbackStartMs = 0L;
+        for (int index = 0; index < recordings.size(); index++) {
+            SessionRecordingTimelineSegmentResponse segment = mapTimelineSegment(
+                    recordings.get(index),
+                    index,
+                    fallbackStartMs);
+            segments.add(segment);
+            if (segment.sessionElapsedEndMs() != null) {
+                fallbackStartMs = segment.sessionElapsedEndMs();
+            } else if (segment.durationSeconds() != null && segment.durationSeconds() > 0) {
+                fallbackStartMs += segment.durationSeconds() * 1000L;
+            }
+        }
+        return segments;
+    }
+
+    private SessionRecordingTimelineSegmentResponse mapTimelineSegment(
+            RecordingAsset asset,
+            int fallbackSequence,
+            long fallbackStartMs) {
         RecordingMetadata metadata = asset.getMetadata();
+        boolean audioUpload = isAudioUploadObjectKey(asset.getObjectKey());
+        Integer segmentSequence = metadata == null ? null : metadata.getSegmentSequence();
+        Long sessionElapsedStartMs = metadata == null ? null : metadata.getSessionElapsedStartMs();
+        Long sessionElapsedEndMs = metadata == null ? null : metadata.getSessionElapsedEndMs();
+        Instant segmentStartedAt = metadata == null ? null : metadata.getSegmentStartedAt();
+        Instant segmentEndedAt = metadata == null ? null : metadata.getSegmentEndedAt();
+        Instant capturedAt = metadata == null ? null : metadata.getCapturedAt();
+
+        if (audioUpload) {
+            if (segmentSequence == null) {
+                segmentSequence = fallbackSequence;
+            }
+            if (sessionElapsedStartMs == null && asset.getDurationSeconds() != null && asset.getDurationSeconds() > 0) {
+                sessionElapsedStartMs = fallbackStartMs;
+            }
+            if (sessionElapsedEndMs == null && sessionElapsedStartMs != null && asset.getDurationSeconds() != null) {
+                sessionElapsedEndMs = sessionElapsedStartMs + (asset.getDurationSeconds() * 1000L);
+            }
+            if (capturedAt == null) {
+                capturedAt = asset.getCreatedAt();
+            }
+            if (segmentStartedAt == null) {
+                segmentStartedAt = capturedAt;
+            }
+            if (segmentEndedAt == null && segmentStartedAt != null && sessionElapsedStartMs != null
+                    && sessionElapsedEndMs != null) {
+                segmentEndedAt = segmentStartedAt.plusMillis(sessionElapsedEndMs - sessionElapsedStartMs);
+            }
+        }
+
         return new SessionRecordingTimelineSegmentResponse(
                 asset.getId(),
-                metadata == null ? null : metadata.getSegmentSequence(),
+                segmentSequence,
                 asset.getObjectKey(),
                 objectStorageService.presignedPlaybackUrl(asset.getObjectKey(), PLAYBACK_URL_EXPIRY_SECONDS),
                 asset.getDurationSeconds(),
                 asset.getCreatedAt(),
-                metadata == null ? null : metadata.getCapturedAt(),
-                metadata == null ? null : metadata.getSegmentStartedAt(),
-                metadata == null ? null : metadata.getSegmentEndedAt(),
-                metadata == null ? null : metadata.getSessionElapsedStartMs(),
-                metadata == null ? null : metadata.getSessionElapsedEndMs(),
+                capturedAt,
+                segmentStartedAt,
+                segmentEndedAt,
+                sessionElapsedStartMs,
+                sessionElapsedEndMs,
                 asset.getTranscript() == null ? null : asset.getTranscript().getStatus());
+    }
+
+    private boolean isAudioUploadObjectKey(String objectKey) {
+        return objectKey != null && objectKey.contains("/audio/raw/");
     }
 
     private RecordingMetadataResponse mapMetadata(RecordingMetadata metadata) {

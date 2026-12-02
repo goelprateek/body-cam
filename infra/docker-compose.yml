@@ -1,3 +1,5 @@
+name: ${COMPOSE_PROJECT_NAME}
+
 include:
   - compose/local/db.yml
   - compose/local/infra.yml

@@ -11,9 +11,11 @@ Package structure is feature-oriented to keep the MVP simple and easy to evolve.
 
 ## Build
 
-- `./gradlew bootRun`
+- `./gradlew bootRun` loads `.env.local` by default
+- `./gradlew bootRun -PdotenvFile=.env.prod` or `$env:DOTENV_FILE='.env.prod'; ./gradlew bootRun` selects another dotenv file
 - `./gradlew test`
 - `./gradlew bootJar`
+- Local boot runs use `SPRING_PROFILES_ACTIVE=local` from `.env.local`, so backend logs stay on the console instead of `backend/logs`.
 
 ## JWT Secret
 
@@ -37,7 +39,7 @@ Package structure is feature-oriented to keep the MVP simple and easy to evolve.
 - Android uploads should send the `metadata` part as `application/json`.
 - The multipart upload path now rejects uploads that omit `segmentSequence`, `sessionElapsedStartMs`, or `sessionElapsedEndMs`, because timeline playback and review depend on them.
 - The audio-only upload path accepts the same multipart shape but requires the `file` to be an audio type such as `mp3`, `wav`, `m4a`, `aac`, `webm`, `ogg`, `opus`, or `flac`.
-- Audio uploads are stored in MinIO under `sessions/<sessionId>/audio/...` and still create a `recording_asset` row, so the existing `POST /api/recordings/{id}/transcript/generate` flow can be used without any extra storage handoff.
+- Audio uploads are stored in MinIO as a raw source object plus transcript-friendly chunk objects under `sessions/<sessionId>/audio/raw/...` and `sessions/<sessionId>/audio/chunks/...`, while still creating a `recording_asset` row. The transcript worker can use the chunk manifest without changing the upload contract.
 - Current Android uploads can include `capturedAt`, `cameraFacing`, and best-effort location fields.
 - The metadata model is designed to grow cleanly into thermal or other sensor capture through typed thermal columns plus flexible `sensorPayload` JSON.
 
@@ -68,7 +70,7 @@ Package structure is feature-oriented to keep the MVP simple and easy to evolve.
 - When you are ready to switch, set:
   `APP_TRANSCRIPT_ENGINE=faster-whisper`
   `TRANSCRIPT_FASTER_WHISPER_URL=...`
-  `TRANSCRIPT_FASTER_WHISPER_MODEL=large-v3`
+  `TRANSCRIPT_FASTER_WHISPER_MODEL=medium`
   `TRANSCRIPT_FASTER_WHISPER_TASK=transcribe`
 
 ## Database Migrations

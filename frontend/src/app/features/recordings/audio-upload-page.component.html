@@ -5,7 +5,7 @@
         <span class="upload-kicker">Transcript Intake</span>
         <h2>Upload Audio Into The Recordings Archive</h2>
         <p class="subtle-text">
-          Create a temporary session, store the audio in MinIO through the backend, then jump straight into recordings review.
+          Create a temporary session, store the audio in MinIO through the backend as a raw clip plus transcript chunks, then jump straight into recordings review.
         </p>
       </div>
 
@@ -78,7 +78,7 @@
             />
             <div>
               <strong>Start transcript generation after upload</strong>
-              <span class="subtle-text">Uses the backend’s default transcript engine immediately after the file lands.</span>
+              <span class="subtle-text">Uses the backend's default transcript engine immediately after the file lands.</span>
             </div>
           </label>
 
@@ -128,7 +128,7 @@
           <article class="summary-card">
             <span class="summary-step">02</span>
             <strong>Upload audio</strong>
-            <p>The selected file is sent to the audio-only upload endpoint and stored in MinIO.</p>
+            <p>The selected file is sent to the audio-only upload endpoint and stored in MinIO as a raw source object plus transcript-ready chunks.</p>
           </article>
 
           <article class="summary-card">

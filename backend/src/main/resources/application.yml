@@ -18,9 +18,8 @@ spring:
       api-key: ${SPRING_AI_OPENAI_API_KEY:}
       chat:
         api-key: ${SPRING_AI_OPENAI_CHAT_API_KEY:${SPRING_AI_OPENAI_API_KEY:}}
-        options:
-          model: ${SPRING_AI_OPENAI_CHAT_MODEL:gpt-4o-mini}
-          temperature: ${SPRING_AI_OPENAI_CHAT_TEMPERATURE:0.2}
+        model: ${SPRING_AI_OPENAI_CHAT_MODEL:gpt-4o-mini}
+        temperature: ${SPRING_AI_OPENAI_CHAT_TEMPERATURE:0.2}
   servlet:
     multipart:
       max-file-size: ${APP_RECORDING_MAX_UPLOAD_SIZE:512MB}
@@ -81,9 +80,10 @@ app:
     language-code: ${APP_TRANSCRIPT_LANGUAGE_CODE:en-ZA}
     poll-delay-ms: ${APP_TRANSCRIPT_POLL_DELAY_MS:5000}
     max-retry-count: ${APP_TRANSCRIPT_MAX_RETRY_COUNT:2}
+    audio-chunk-duration-seconds: ${APP_TRANSCRIPT_AUDIO_CHUNK_DURATION_SECONDS:60}
     faster-whisper:
       url: ${TRANSCRIPT_FASTER_WHISPER_URL:http://localhost:8001/v1/audio/transcriptions}
-      model: ${TRANSCRIPT_FASTER_WHISPER_MODEL:large-v3}
+      model: ${TRANSCRIPT_FASTER_WHISPER_MODEL:medium}
       task: ${TRANSCRIPT_FASTER_WHISPER_TASK:transcribe}
       timeout-seconds: ${TRANSCRIPT_FASTER_WHISPER_TIMEOUT_SECONDS:300}
     summary:
