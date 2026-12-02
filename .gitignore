@@ -41,6 +41,7 @@ infra/livekit.local.generated.yaml
 infra/livekit.prod.generated.yaml
 infra/postgres_data/
 infra/minio_data/
+infra/rustfs_data/
 infra/redis_data/
 
 android-app/config/*.properties

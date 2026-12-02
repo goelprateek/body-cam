@@ -5,7 +5,7 @@ services:
       - ../../../backend/.env.prod
     environment:
       LIVEKIT_PUBLIC_URL: wss://${LIVEKIT_DOMAIN}
-      MINIO_PUBLIC_URL: https://${MINIO_DOMAIN}
+      RUSTFS_PUBLIC_URL: https://${RUSTFS_DOMAIN}
     volumes:
       - backend_logs:/app/logs
     expose:
@@ -15,7 +15,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio:
+      rustfs:
         condition: service_healthy
       livekit:
         condition: service_healthy

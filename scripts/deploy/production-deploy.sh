@@ -190,7 +190,7 @@ apply_compose_stack() {
   docker compose --env-file "${production_env_file}" -f "${compose_file}" up -d --remove-orphans
   wait_for_service_health postgres 180
   wait_for_service_health redis 180
-  wait_for_service_health minio 180
+  wait_for_service_health rustfs 180
   wait_for_service_health livekit 180
   if compose_has_service faster-whisper; then
     wait_for_service_health faster-whisper 180

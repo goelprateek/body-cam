@@ -14,6 +14,6 @@ networks:
 volumes:
   postgres_data:
   redis_data:
-  minio_data:
+  rustfs_data:
   backend_logs:
   livekit_config:
