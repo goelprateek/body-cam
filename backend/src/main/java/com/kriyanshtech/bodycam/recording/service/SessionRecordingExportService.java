@@ -1,6 +1,6 @@
 package com.kriyanshtech.bodycam.recording.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.kriyanshtech.bodycam.common.NotFoundException;
 import com.kriyanshtech.bodycam.recording.dto.SessionRecordingExportResponse;
 import com.kriyanshtech.bodycam.recording.dto.SessionRecordingTimelineResponse;

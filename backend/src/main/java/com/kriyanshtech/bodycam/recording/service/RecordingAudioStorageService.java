@@ -1,6 +1,6 @@
 package com.kriyanshtech.bodycam.recording.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.kriyanshtech.bodycam.config.AppProperties;
 import com.kriyanshtech.bodycam.recording.transcript.RecordingTranscriptAudioExtractor;
 import org.slf4j.Logger;
