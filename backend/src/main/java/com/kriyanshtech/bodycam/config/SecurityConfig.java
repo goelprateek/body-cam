@@ -54,8 +54,8 @@ public class SecurityConfig {
                 "http://localhost:4200",
                 "http://localhost:8081",
                 "http://frontend",
-                "https://bodycam.idti.dev",
-                "https://api-bodycam.idti.dev"));
+                "https://bodycam.karebo.online",
+                "https://api-bodycam.karebo.online"));
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         configuration.setAllowCredentials(true);

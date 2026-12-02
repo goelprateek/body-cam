@@ -3,7 +3,7 @@
 set -euo pipefail
 
 repo_root="${APP_DIR:-$(pwd)}"
-production_env_file="${PRODUCTION_ENV_FILE:-infra/.env.prod}"
+production_env_file="${PRODUCTION_ENV_FILE:-.env.prod}"
 backend_env_file="${BACKEND_ENV_FILE:-backend/.env.prod}"
 compose_file="${repo_root}/infra/docker-compose.prod.yml"
 env_file_path="${repo_root}/${production_env_file}"

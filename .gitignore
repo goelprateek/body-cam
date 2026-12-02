@@ -26,6 +26,9 @@ android-app/captures/
 android-app/keystores/
 
 backend/bin/
+.env.local
+.env.prod
+
 backend/.env.local
 backend/.env.prod
 

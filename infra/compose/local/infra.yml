@@ -5,7 +5,7 @@ services:
       - bash
       - /repo/scripts/deploy/render-livekit-config.sh
       - /repo
-      - infra/.env.local
+      - .env.local
       - backend/.env.local
       - /work/livekit.yaml
     volumes:

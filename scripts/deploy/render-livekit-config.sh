@@ -3,7 +3,7 @@
 set -euo pipefail
 
 repo_root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
-infra_env_file="${2:-infra/.env.prod}"
+infra_env_file="${2:-.env.prod}"
 backend_env_file="${3:-backend/.env.prod}"
 output_file="${4:-${repo_root}/infra/livekit.prod.generated.yaml}"
 template_file="${repo_root}/infra/livekit.yaml.template"
