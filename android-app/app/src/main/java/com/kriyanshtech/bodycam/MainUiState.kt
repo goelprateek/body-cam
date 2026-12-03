@@ -23,6 +23,8 @@ data class MainUiState(
     val pendingUploadCount: Int = 0,
     val queuedUploadCount: Int = 0,
     val uploadingUploadCount: Int = 0,
+    val legacyOrphanUploadCount: Int = 0,
+    val syncInFlight: Boolean = false,
     val message: String? = null,
     val activeSessionId: String? = null,
     val highQualityMode: Boolean = false,

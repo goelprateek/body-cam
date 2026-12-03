@@ -15,5 +15,4 @@ volumes:
   postgres_data:
   redis_data:
   rustfs_data:
-  backend_logs:
   livekit_config:

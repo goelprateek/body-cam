@@ -12,6 +12,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import retrofit2.HttpException
 import com.kriyanshtech.bodycam.capture.CameraCapabilityProbe
@@ -71,6 +73,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     manager.setLightingScenario(_uiState.value.lightingScenario)
                 }
                 viewModelScope.launch {
+                    withContext(Dispatchers.IO) {
+                        manager.reconcilePendingUploads(replaceExisting = false, fallbackAuthToken = authToken)
+                    }
                     manager.refreshStandbyCapabilities()
                 }
             }
@@ -95,6 +100,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         pendingUploadCount = runtime.pendingUploadCount,
                         queuedUploadCount = runtime.queuedUploadCount,
                         uploadingUploadCount = runtime.uploadingUploadCount,
+                        legacyOrphanUploadCount = runtime.legacyOrphanUploadCount,
                         message = runtime.lastError ?: _uiState.value.message,
                         lowLightRequested = runtime.lowLightRequested,
                         lowLightStatusSummary = runtime.lowLightStatusSummary,
@@ -292,10 +298,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     user = user,
                     syncStatus = "Ready to start session"
                 )
+                captureService?.captureManager?.let { manager ->
+                    withContext(Dispatchers.IO) {
+                        manager.reconcilePendingUploads(replaceExisting = true, fallbackAuthToken = authToken)
+                    }
+                }
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     loginInFlight = false,
                     message = "Login error: ${e.message}"
+                )
+            }
+        }
+    }
+
+    fun syncPendingUploadsNow() {
+        if (_uiState.value.syncInFlight) return
+        val user = _uiState.value.user ?: run {
+            _uiState.value = _uiState.value.copy(message = "Please sign in to sync pending recordings")
+            return
+        }
+        val token = authToken ?: run {
+            _uiState.value = _uiState.value.copy(message = "Please sign in to sync pending recordings")
+            return
+        }
+        val backendUrl = _uiState.value.backendUrl
+
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(syncInFlight = true, message = null)
+            try {
+                val service = awaitCaptureService()
+                val manager = service.captureManager
+                    ?: throw IllegalStateException("Capture manager unavailable")
+                val scan = withContext(Dispatchers.IO) {
+                    manager.reconcilePendingUploads(replaceExisting = true, fallbackAuthToken = token)
+                }
+                val recovered = manager.recoverLegacyOrphanRecordings(
+                    backendUrl = backendUrl,
+                    authToken = token,
+                    user = user,
+                    repository = repository
+                )
+                val totalQueued = scan.manifests.size + recovered
+                _uiState.value = _uiState.value.copy(
+                    syncInFlight = false,
+                    message = if (totalQueued > 0) {
+                        "Queued $totalQueued recording segment(s) for upload"
+                    } else {
+                        "No pending local recordings found"
+                    }
+                )
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed to sync pending uploads", e)
+                if (handleExpiredAuth(e)) {
+                    _uiState.value = _uiState.value.copy(syncInFlight = false)
+                    return@launch
+                }
+                _uiState.value = _uiState.value.copy(
+                    syncInFlight = false,
+                    message = "Sync failed: ${e.message}"
                 )
             }
         }

@@ -451,19 +451,6 @@
                             android:textColor="@color/text_primary"
                             android:textSize="14sp"
                             android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/uploadQueueStatus"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:background="@drawable/banner_background"
-                            android:paddingHorizontal="8dp"
-                            android:paddingVertical="3dp"
-                            android:text="@string/upload_queue_clear"
-                            android:textColor="@color/banner_text"
-                            android:textSize="11sp"
-                            android:textStyle="bold"
-                            android:visibility="gone" />
                     </LinearLayout>
 
                     <TextView
@@ -482,6 +469,43 @@
                         android:text="@string/live_profile_unavailable"
                         android:textColor="@color/text_muted"
                         android:textSize="11sp" />
+
+                    <LinearLayout
+                        android:id="@+id/uploadQueueRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:id="@+id/uploadQueueStatus"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:background="@drawable/banner_background"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="5dp"
+                            android:text="@string/upload_queue_clear"
+                            android:textColor="@color/banner_text"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnSyncPendingUploads"
+                            style="@style/Widget.BodyCam.TextButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="34dp"
+                            android:layout_marginStart="8dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="10dp"
+                            android:text="@string/action_sync_now"
+                            android:textSize="12sp"
+                            android:visibility="gone" />
+                    </LinearLayout>
 
                     <com.google.android.material.textfield.TextInputLayout
                         android:id="@+id/referenceNumberLayout"

@@ -1,7 +1,5 @@
 package com.kriyanshtech.bodycam
 
-import com.squareup.moshi.JsonClass
-
 data class LoginRequest(
     val username: String,
     val password: String
@@ -40,7 +38,6 @@ data class RecordingResponse(
     val id: String
 )
 
-@JsonClass(generateAdapter = true)
 data class RecordingMetadataRequest(
     val capturedAt: String? = null,
     val segmentSequence: Int? = null,

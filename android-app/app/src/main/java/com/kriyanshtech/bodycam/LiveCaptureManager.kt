@@ -3,12 +3,12 @@ package com.kriyanshtech.bodycam
 import android.content.Context
 import android.graphics.Bitmap
 import android.hardware.camera2.CaptureRequest
+import android.media.MediaMetadataRetriever
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -42,13 +42,17 @@ import android.util.Size
 import androidx.core.content.ContextCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
-import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.withContext
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.roundToInt
 import com.kriyanshtech.bodycam.capture.CameraCapabilityProbe
 import com.kriyanshtech.bodycam.capture.DeviceCameraCapabilities
 import com.kriyanshtech.bodycam.capture.LightingScenario
@@ -95,9 +99,13 @@ class LiveCaptureManager(
     private val workManager = WorkManager.getInstance(appContext)
     private val _state = MutableStateFlow(CaptureRuntimeState())
     private val hardwareManager = DeviceHardwareManager(appContext)
-    private val pendingUploadIds = linkedSetOf<UUID>()
-    private val uploadWorkStates = linkedMapOf<UUID, WorkInfo.State>()
     private val liveKitFrameBacklog = ArrayDeque<Bitmap>()
+    @Volatile
+    private var activeSegmentFilePath: String? = null
+    @Volatile
+    private var cachedQueuedUploads: Int = 0
+    @Volatile
+    private var cachedUploadingUploads: Int = 0
 
     private var previewView: PreviewView? = null
     private var room: Room? = null
@@ -156,6 +164,10 @@ class LiveCaptureManager(
     var onStopSafeToRelease: (() -> Unit)? = null
 
     val state: StateFlow<CaptureRuntimeState> = _state.asStateFlow()
+
+    init {
+        observeUploadQueue()
+    }
 
     private val segmentStopper = Runnable {
         activeRecording?.stop()
@@ -237,8 +249,7 @@ class LiveCaptureManager(
         mainHandler.removeCallbacks(delayedRecordingStopper)
         activeRecording?.stop()
         activeRecording = null
-        pendingUploadIds.clear()
-        uploadWorkStates.clear()
+        activeSegmentFilePath = null
         teardownCapturePipeline()
 
         _state.value = _state.value.copy(
@@ -247,10 +258,6 @@ class LiveCaptureManager(
             sessionStartedAtElapsedMs = null,
             streamStatus = "Stopped",
             syncStatus = "Capture idle",
-            uploadQueueSummary = "Queue clear",
-            pendingUploadCount = 0,
-            queuedUploadCount = 0,
-            uploadingUploadCount = 0,
             lastError = null,
             usingFrontCamera = false,
             canFlipCamera = false,
@@ -259,6 +266,7 @@ class LiveCaptureManager(
             sessionId = null,
             cameraXTorchActive = false
         )
+        publishUploadQueueState()
     }
 
     private fun teardownCapturePipeline() {
@@ -268,6 +276,7 @@ class LiveCaptureManager(
         boundCamera = null
         boostRuntimeFailed = false
         cameraXTorchActive = false
+        activeSegmentFilePath = null
         if (torchSource == "camerax") {
             torchSource = if (externalTorchActive) "oem" else "none"
         }
@@ -846,11 +855,9 @@ class LiveCaptureManager(
     private fun startSegmentRecording() {
         val capture = videoCapture ?: return
         val config = activeConfig ?: return
-        val segmentsDir = File(
-            appContext.getExternalFilesDir(Environment.DIRECTORY_MOVIES),
-            "segments"
-        ).apply { mkdirs() }
+        val segmentsDir = PendingUploadStore.segmentsDir(appContext)
         val outputFile = File(segmentsDir, "segment-${System.currentTimeMillis()}.mp4")
+        activeSegmentFilePath = outputFile.absolutePath
         val outputOptions = FileOutputOptions.Builder(outputFile).build()
         var pendingRecording = capture.output.prepareRecording(appContext, outputOptions)
         activeSegmentSequence = nextSegmentSequence
@@ -896,6 +903,7 @@ class LiveCaptureManager(
                 mainHandler.removeCallbacks(delayedRecordingStopper)
                 delayedStopPending = false
                 activeRecording = null
+                activeSegmentFilePath = null
                 
                 val duration = nanosToSeconds(event.recordingStats.recordedDurationNanos)
                 val size = file.length()
@@ -986,23 +994,42 @@ class LiveCaptureManager(
             "LiveCaptureManager",
             "Queueing segment upload sessionId=${config.sessionId} sequence=$segmentSequence durationSeconds=$durationSeconds sessionElapsedStartMs=$sessionElapsedStartMs sessionElapsedEndMs=$sessionElapsedEndMs file=${file.name}"
         )
-        val inputData = Data.Builder()
-            .putString(UploadRecordingWorker.KEY_BACKEND_URL, config.backendUrl)
-            .putString(UploadRecordingWorker.KEY_AUTH_TOKEN, config.authToken)
-            .putString(UploadRecordingWorker.KEY_SESSION_ID, config.sessionId)
-            .putString(UploadRecordingWorker.KEY_FILE_PATH, file.absolutePath)
-            .putInt(UploadRecordingWorker.KEY_DURATION_SECONDS, durationSeconds)
-            .putString(UploadRecordingWorker.KEY_CAMERA_FACING, clipFacing)
-            .putString(UploadRecordingWorker.KEY_CAPTURED_AT, (capturedAt ?: segmentStartedAt ?: segmentEndedAt).toString())
-            .putInt(UploadRecordingWorker.KEY_SEGMENT_SEQUENCE, segmentSequence)
-            .putString(UploadRecordingWorker.KEY_SEGMENT_STARTED_AT, segmentStartedAt?.toString())
-            .putString(UploadRecordingWorker.KEY_SEGMENT_ENDED_AT, segmentEndedAt.toString())
-            .putLong(UploadRecordingWorker.KEY_SESSION_ELAPSED_START_MS, sessionElapsedStartMs)
-            .putLong(UploadRecordingWorker.KEY_SESSION_ELAPSED_END_MS, sessionElapsedEndMs)
-            .putBoolean(UploadRecordingWorker.KEY_HIGH_QUALITY, currentHighQuality)
-            .putString(UploadRecordingWorker.KEY_CAPTURE_TELEMETRY_JSON, captureTelemetryJson)
-            .build()
+        val manifest = PendingUploadManifest(
+            sessionId = config.sessionId,
+            backendUrl = config.backendUrl,
+            filePath = file.absolutePath,
+            durationSeconds = durationSeconds,
+            cameraFacing = clipFacing,
+            capturedAt = (capturedAt ?: segmentStartedAt ?: segmentEndedAt).toString(),
+            segmentSequence = segmentSequence,
+            segmentStartedAt = segmentStartedAt?.toString(),
+            segmentEndedAt = segmentEndedAt.toString(),
+            sessionElapsedStartMs = sessionElapsedStartMs,
+            sessionElapsedEndMs = sessionElapsedEndMs,
+            highQuality = currentHighQuality,
+            captureTelemetryJson = captureTelemetryJson
+        )
+        PendingUploadStore.writeManifest(file, manifest)
+        enqueueManifestWork(
+            manifest = manifest,
+            segmentFile = file,
+            fallbackAuthToken = config.authToken,
+            replaceExisting = false
+        )
+        publishUploadQueueState("Queued ${file.name}")
+    }
 
+    private fun enqueueManifestWork(
+        manifest: PendingUploadManifest,
+        segmentFile: File,
+        fallbackAuthToken: String?,
+        replaceExisting: Boolean
+    ) {
+        val inputData = PendingUploadStore.buildWorkInputData(
+            manifest = manifest,
+            segmentFile = segmentFile,
+            fallbackAuthToken = fallbackAuthToken
+        )
         val request = OneTimeWorkRequestBuilder<UploadRecordingWorker>()
             .setInputData(inputData)
             .setConstraints(
@@ -1010,52 +1037,152 @@ class LiveCaptureManager(
                     .setRequiredNetworkType(NetworkType.CONNECTED)
                     .build()
             )
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
+            .addTag(PendingUploadStore.UPLOAD_WORK_TAG)
             .build()
-        
-        val workId = request.id
-        val fileName = file.name
-        pendingUploadIds += workId
-        uploadWorkStates[workId] = WorkInfo.State.ENQUEUED
-        // Preserve per-session segment order so the backend timeline does not temporarily
-        // see segment N+1 before segment N finishes uploading or retrying.
-        workManager.beginUniqueWork(
-            uploadQueueName(config.sessionId),
-            ExistingWorkPolicy.APPEND_OR_REPLACE,
+
+        workManager.enqueueUniqueWork(
+            PendingUploadStore.uniqueWorkName(manifest.sessionId, manifest.segmentSequence),
+            if (replaceExisting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
             request
-        ).enqueue()
-        publishUploadQueueState("Queued $fileName")
+        )
+    }
 
+    fun reconcilePendingUploads(
+        replaceExisting: Boolean = false,
+        fallbackAuthToken: String? = null
+    ): PendingSegmentsScan {
+        val scan = PendingUploadStore.scanSegmentsDir(
+            segmentsDir = PendingUploadStore.segmentsDir(appContext),
+            activeRecordingPath = activeSegmentFilePath
+        )
+        for (entry in scan.manifests) {
+            enqueueManifestWork(
+                manifest = entry.manifest,
+                segmentFile = entry.segmentFile,
+                fallbackAuthToken = fallbackAuthToken,
+                replaceExisting = replaceExisting
+            )
+        }
+        publishUploadQueueState(legacyOrphanCountOverride = scan.legacyOrphanFiles.size)
+        android.util.Log.i(
+            "LiveCaptureManager",
+            "Reconciled pending uploads manifests=${scan.manifests.size} legacyOrphans=${scan.legacyOrphanFiles.size} totalBytes=${scan.totalBytes} replaceExisting=$replaceExisting"
+        )
+        return scan
+    }
+
+    suspend fun recoverLegacyOrphanRecordings(
+        backendUrl: String,
+        authToken: String,
+        user: StoredUser,
+        repository: BackendRepository
+    ): Int {
+        val initialScan = PendingUploadStore.scanSegmentsDir(
+            segmentsDir = PendingUploadStore.segmentsDir(appContext),
+            activeRecordingPath = activeSegmentFilePath
+        )
+        if (initialScan.legacyOrphanFiles.isEmpty()) {
+            reconcilePendingUploads(replaceExisting = true, fallbackAuthToken = authToken)
+            return 0
+        }
+
+        val recoveryLabel = "RECOVERY-${
+            DateTimeFormatter.ofPattern("yyyyMMdd-HHmm", Locale.US)
+                .withZone(ZoneOffset.UTC)
+                .format(Instant.now())
+        }"
+        val sessionResp = repository.createWorkerSession(backendUrl, authToken, user, recoveryLabel)
+        var elapsedCursorMs = 0L
+        var recoveredCount = 0
+
+        for ((seq, file) in initialScan.legacyOrphanFiles.withIndex()) {
+            val durationSec = withContext(Dispatchers.IO) { readVideoDurationSeconds(file) }
+            val capturedAt = Instant.ofEpochMilli(file.lastModified())
+            val segmentEndedAt = capturedAt.plusSeconds(durationSec.toLong())
+            val telemetryJson = LowLightPolicyResolver.buildCaptureTelemetryJson(
+                resolution = activeLowLightResolution,
+                lowLightRequested = false,
+                capabilities = deviceCapabilities,
+                torchActive = false,
+                torchSource = "none",
+                nightVisionActive = false,
+                photosensitiveLevel = null,
+                lightingScenario = LightingScenario.UNSET
+            )
+            val manifest = PendingUploadManifest(
+                sessionId = sessionResp.id,
+                backendUrl = backendUrl,
+                filePath = file.absolutePath,
+                durationSeconds = durationSec,
+                cameraFacing = "BACK",
+                capturedAt = capturedAt.toString(),
+                segmentSequence = seq,
+                segmentStartedAt = capturedAt.toString(),
+                segmentEndedAt = segmentEndedAt.toString(),
+                sessionElapsedStartMs = elapsedCursorMs,
+                sessionElapsedEndMs = elapsedCursorMs + (durationSec * 1000L),
+                highQuality = false,
+                captureTelemetryJson = telemetryJson
+            )
+            PendingUploadStore.writeManifest(file, manifest)
+            enqueueManifestWork(
+                manifest = manifest,
+                segmentFile = file,
+                fallbackAuthToken = authToken,
+                replaceExisting = true
+            )
+            elapsedCursorMs += durationSec * 1000L
+            recoveredCount++
+        }
+
+        runCatching {
+            repository.endSession(backendUrl, authToken, sessionResp.id)
+        }.onFailure { error ->
+            android.util.Log.w("LiveCaptureManager", "Unable to close recovery session ${sessionResp.id}: ${error.message}")
+        }
+
+        reconcilePendingUploads(replaceExisting = false, fallbackAuthToken = authToken)
+        return recoveredCount
+    }
+
+    private fun readVideoDurationSeconds(file: File): Int {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 10_000L
+            (durationMs / 1000.0).roundToInt().coerceAtLeast(1)
+        } catch (_: Exception) {
+            10
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun observeUploadQueue() {
         captureScope.launch {
-            var terminalStateHandled = false
-            workManager.getWorkInfoByIdFlow(workId).collect { workInfo ->
-                if (workInfo == null) return@collect
-                
-                val status = when (workInfo.state) {
-                    WorkInfo.State.ENQUEUED -> "Queued $fileName"
-                    WorkInfo.State.RUNNING -> "Uploading $fileName..."
-                    WorkInfo.State.SUCCEEDED -> "Uploaded $fileName"
-                    WorkInfo.State.FAILED -> "Failed to upload $fileName"
-                    WorkInfo.State.BLOCKED -> "Upload $fileName blocked (waiting for network)"
-                    WorkInfo.State.CANCELLED -> "Upload $fileName cancelled"
+            workManager.getWorkInfosByTagFlow(PendingUploadStore.UPLOAD_WORK_TAG).collect { workInfos ->
+                val activeStates = workInfos.filter { !it.state.isFinished }
+                val queued = activeStates.count {
+                    it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED
                 }
-
-                uploadWorkStates[workId] = workInfo.state
-                publishUploadQueueState(status)
-
-                if (workInfo.state.isFinished && !terminalStateHandled) {
-                    terminalStateHandled = true
-                    pendingUploadIds.remove(workId)
-                    uploadWorkStates.remove(workId)
-                    if (stopRequested && !_state.value.isStreaming) {
-                        if (pendingUploadIds.isEmpty()) {
-                            publishUploadQueueState(status)
-                        } else {
-                            publishUploadQueueState("$status. ${pendingUploadIds.size} upload(s) remaining")
-                        }
-                    } else {
-                        publishUploadQueueState(status)
-                    }
+                val running = activeStates.count { it.state == WorkInfo.State.RUNNING }
+                cachedQueuedUploads = queued
+                cachedUploadingUploads = running
+                val scan = withContext(Dispatchers.IO) {
+                    PendingUploadStore.scanSegmentsDir(
+                        segmentsDir = PendingUploadStore.segmentsDir(appContext),
+                        activeRecordingPath = activeSegmentFilePath
+                    )
+                }
+                updateUploadQueueState(
+                    queuedUploads = queued,
+                    uploadingUploads = running,
+                    legacyOrphans = scan.legacyOrphanFiles.size,
+                    manifestCount = scan.manifests.size
+                )
+                if (activeStates.isEmpty() && scan.manifests.isEmpty()) {
                     notifyStopSafeToReleaseIfIdle()
                 }
             }
@@ -1071,15 +1198,16 @@ class LiveCaptureManager(
 
     private fun completeGracefulStop() {
         stopRequested = false
+        val pendingCount = _state.value.pendingUploadCount
         _state.value = _state.value.copy(
             isStreaming = false,
             isCapturing = false,
             sessionStartedAtElapsedMs = null,
             streamStatus = "Stopped",
-            syncStatus = if (pendingUploadIds.isEmpty()) {
+            syncStatus = if (pendingCount == 0) {
                 "Capture stopped"
             } else {
-                "Capture stopped; uploads continuing in background"
+                "Capture stopped; $pendingCount upload(s) continuing in background"
             },
             sessionId = null,
             lastError = null,
@@ -1090,14 +1218,46 @@ class LiveCaptureManager(
         )
     }
 
-    private fun publishUploadQueueState(syncStatusOverride: String? = null) {
-        val queuedUploads = uploadWorkStates.values.count {
-            it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.BLOCKED
+    private fun publishUploadQueueState(
+        syncStatusOverride: String? = null,
+        legacyOrphanCountOverride: Int? = null
+    ) {
+        val queued = cachedQueuedUploads
+        val running = cachedUploadingUploads
+        val scan = if (legacyOrphanCountOverride == null) {
+            PendingUploadStore.scanSegmentsDir(
+                segmentsDir = PendingUploadStore.segmentsDir(appContext),
+                activeRecordingPath = activeSegmentFilePath
+            )
+        } else {
+            null
         }
-        val uploadingUploads = uploadWorkStates.values.count { it == WorkInfo.State.RUNNING }
-        val pendingUploads = queuedUploads + uploadingUploads
+        val legacyOrphans = legacyOrphanCountOverride ?: scan?.legacyOrphanFiles?.size ?: _state.value.legacyOrphanUploadCount
+        val manifestCount = scan?.manifests?.size ?: _state.value.pendingUploadCount
+        updateUploadQueueState(
+            queuedUploads = queued,
+            uploadingUploads = running,
+            legacyOrphans = legacyOrphans,
+            manifestCount = manifestCount,
+            syncStatusOverride = syncStatusOverride
+        )
+    }
+
+    private fun updateUploadQueueState(
+        queuedUploads: Int,
+        uploadingUploads: Int,
+        legacyOrphans: Int,
+        manifestCount: Int,
+        syncStatusOverride: String? = null
+    ) {
+        val pendingUploads = maxOf(queuedUploads + uploadingUploads, manifestCount)
         val queueSummary = when {
-            pendingUploads > 0 -> "Queue: $pendingUploads pending ($queuedUploads queued, $uploadingUploads uploading)"
+            pendingUploads > 0 && legacyOrphans > 0 ->
+                "Queue: $pendingUploads pending ($uploadingUploads uploading) + $legacyOrphans unqueued"
+            pendingUploads > 0 ->
+                "Queue: $pendingUploads pending ($queuedUploads queued, $uploadingUploads uploading)"
+            legacyOrphans > 0 ->
+                "$legacyOrphans local clip(s) awaiting sync"
             else -> "Queue clear"
         }
         _state.value = _state.value.copy(
@@ -1105,7 +1265,8 @@ class LiveCaptureManager(
             uploadQueueSummary = queueSummary,
             pendingUploadCount = pendingUploads,
             queuedUploadCount = queuedUploads,
-            uploadingUploadCount = uploadingUploads
+            uploadingUploadCount = uploadingUploads,
+            legacyOrphanUploadCount = legacyOrphans
         )
     }
 
@@ -1118,13 +1279,11 @@ class LiveCaptureManager(
     }
 
     private fun notifyStopSafeToReleaseIfIdle() {
-        if (activeRecording == null && pendingUploadIds.isEmpty() && activeConfig == null) {
+        if (activeRecording == null && _state.value.pendingUploadCount == 0 && activeConfig == null) {
             _state.value = _state.value.copy(syncStatus = "Capture idle")
             onStopSafeToRelease?.invoke()
         }
     }
-
-    private fun uploadQueueName(sessionId: String): String = "recording-upload-$sessionId"
 
     private fun stopActiveRecordingSafely() {
         val recording = activeRecording ?: return

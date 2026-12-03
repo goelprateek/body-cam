@@ -6,8 +6,9 @@ services:
     environment:
       LIVEKIT_PUBLIC_URL: wss://${LIVEKIT_DOMAIN}
       RUSTFS_PUBLIC_URL: https://${RUSTFS_DOMAIN}
+      LOG_PATH: /app/logs
     volumes:
-      - backend_logs:/app/logs
+      - ${BACKEND_LOGS_DIR:-../../../logs/backend}:/app/logs
     expose:
       - "8080"
     depends_on:

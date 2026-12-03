@@ -26,11 +26,13 @@ class LocationMetadataProvider(
         }
 
         val bestLocation = candidates.maxByOrNull { it.time } ?: return null
+        val lat = bestLocation.latitude.takeIf { it.isFinite() } ?: return null
+        val lon = bestLocation.longitude.takeIf { it.isFinite() } ?: return null
         return LocationSnapshot(
-            latitude = bestLocation.latitude,
-            longitude = bestLocation.longitude,
-            altitudeMeters = bestLocation.altitude.takeIf { bestLocation.hasAltitude() },
-            locationAccuracyMeters = bestLocation.accuracy.toDouble().takeIf { bestLocation.hasAccuracy() }
+            latitude = lat,
+            longitude = lon,
+            altitudeMeters = bestLocation.altitude.takeIf { bestLocation.hasAltitude() && it.isFinite() },
+            locationAccuracyMeters = bestLocation.accuracy.toDouble().takeIf { bestLocation.hasAccuracy() && it.isFinite() }
         )
     }
 
@@ -51,7 +53,6 @@ class LocationMetadataProvider(
         ) == PackageManager.PERMISSION_GRANTED
         return fineGranted || coarseGranted
     }
-
 }
 
 data class LocationSnapshot(
