@@ -13,6 +13,8 @@
     <string name="label_live_stream">Stream Status</string>
     <string name="label_data_sync">Upload &amp; Sync</string>
     <string name="upload_queue_clear">Queue clear</string>
+    <string name="action_sync_now">Sync Now</string>
+    <string name="action_syncing">Syncing...</string>
     <string name="hint_reference_number">Work Order / Reference Number</string>
     <string name="helper_reference_number">Required before starting capture</string>
     <string name="action_start_stream">Start Capture</string>

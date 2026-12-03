@@ -34,6 +34,15 @@ public class ObjectStorageService {
         this.appProperties = appProperties;
         this.internalMinioClient = internalMinioClient;
         this.publicMinioClient = publicMinioClient;
+        if (appProperties != null && appProperties.storage() != null) {
+            log.info(
+                    "Initialized object storage endpoint={} publicUrl={} bucket={} region={}",
+                    appProperties.storage().endpoint(),
+                    appProperties.storage().publicUrl(),
+                    appProperties.storage().bucket(),
+                    appProperties.storage().region()
+            );
+        }
     }
 
     public void upload(String objectKey, InputStream inputStream, long size, String contentType) {

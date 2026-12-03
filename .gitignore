@@ -20,6 +20,7 @@
 **/coverage/
 **/reports/
 **/tmp/
+logs/
 **/local.properties
 
 android-app/.gradle/

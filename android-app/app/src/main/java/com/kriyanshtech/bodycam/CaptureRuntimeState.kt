@@ -14,6 +14,7 @@ data class CaptureRuntimeState(
     val pendingUploadCount: Int = 0,
     val queuedUploadCount: Int = 0,
     val uploadingUploadCount: Int = 0,
+    val legacyOrphanUploadCount: Int = 0,
     val lastError: String? = null,
     val usingFrontCamera: Boolean = false,
     val canFlipCamera: Boolean = false,

@@ -15,12 +15,16 @@ class UploadRecordingWorker(
     workerParams: WorkerParameters
 ) : CoroutineWorker(context, workerParams) {
 
-    private val repository = BackendRepository(AuthStore(context))
+    private val authStore = AuthStore(context)
+    private val repository = BackendRepository(authStore)
     private val locationMetadataProvider = LocationMetadataProvider(context)
 
     override suspend fun doWork(): Result {
-        val backendUrl = inputData.getString(KEY_BACKEND_URL) ?: return Result.failure()
-        val authToken = inputData.getString(KEY_AUTH_TOKEN) ?: return Result.failure()
+        val storedSession = authStore.load()
+        val backendUrl = inputData.getString(KEY_BACKEND_URL)?.takeIf { it.isNotBlank() }
+            ?: storedSession.backendUrl.ifBlank { BuildConfig.DEFAULT_BACKEND_URL }
+        val authToken = storedSession.token?.takeIf { it.isNotBlank() }
+            ?: inputData.getString(KEY_AUTH_TOKEN)?.takeIf { it.isNotBlank() }
         val sessionId = inputData.getString(KEY_SESSION_ID) ?: return Result.failure()
         val filePath = inputData.getString(KEY_FILE_PATH) ?: return Result.failure()
         val durationSeconds = inputData.getInt(KEY_DURATION_SECONDS, 0).takeIf { it > 0 }
@@ -36,7 +40,16 @@ class UploadRecordingWorker(
         val file = File(filePath)
 
         if (!file.exists()) {
+            PendingUploadStore.deleteManifestFor(file)
             return Result.success()
+        }
+
+        if (authToken.isNullOrBlank()) {
+            android.util.Log.w(
+                "UploadRecordingWorker",
+                "No auth token available yet for sessionId=$sessionId file=${file.name}; retrying after sign-in"
+            )
+            return Result.retry()
         }
 
         val startTime = System.currentTimeMillis()
@@ -86,13 +99,15 @@ class UploadRecordingWorker(
             if (!file.delete()) {
                 android.util.Log.w("UploadRecordingWorker", "Uploaded file could not be deleted: ${file.absolutePath}")
             }
+            PendingUploadStore.deleteManifestFor(file)
             Result.success()
         } catch (e: HttpException) {
             val errorMessage = parseBackendErrorMessage(e.response()?.errorBody())
-            val retryable = e.code() >= 500 || e.code() == 429
+            val isAuthError = e.code() == 401 || e.code() == 403
+            val retryable = isAuthError || e.code() >= 500 || e.code() == 429 || e.code() == 408
             android.util.Log.e(
                 "UploadRecordingWorker",
-                "Upload failed sessionId=$sessionId file=${file.name} segmentSequence=$segmentSequence: HTTP ${e.code()}${errorMessage?.let { " - $it" } ?: ""}. ${if (retryable) "Will retry if possible." else "Not retrying because the request is invalid or unauthorized."}",
+                "Upload failed sessionId=$sessionId file=${file.name} segmentSequence=$segmentSequence: HTTP ${e.code()}${errorMessage?.let { " - $it" } ?: ""}. ${if (isAuthError) "Will retry once signed in." else if (retryable) "Will retry if possible." else "Not retrying because request payload was rejected."}",
                 e
             )
             if (retryable) Result.retry() else Result.failure()

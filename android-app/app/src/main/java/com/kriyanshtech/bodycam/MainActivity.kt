@@ -283,6 +283,11 @@ class MainActivity : ComponentActivity() {
             viewModel.clearMessage()
         }
 
+        binding.btnSyncPendingUploads.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            viewModel.syncPendingUploadsNow()
+        }
+
         binding.startSessionButton.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             if (binding.referenceNumberInput.text.isNullOrBlank()) {
@@ -454,9 +459,15 @@ class MainActivity : ComponentActivity() {
         binding.syncStatus.text = state.syncStatus
         binding.liveProfileStatus.text = state.liveProfileSummary
         val sessionActive = state.isSessionActive
+        val hasLocalPending = state.pendingUploadCount > 0 || state.legacyOrphanUploadCount > 0
         binding.uploadQueueStatus.text = state.uploadQueueSummary
-        binding.uploadQueueStatus.visibility =
-            if (state.pendingUploadCount > 0 || sessionActive || state.actionInFlight) View.VISIBLE else View.GONE
+        binding.uploadQueueRow.visibility =
+            if (hasLocalPending || sessionActive || state.actionInFlight) View.VISIBLE else View.GONE
+        binding.btnSyncPendingUploads.apply {
+            visibility = if (hasLocalPending) View.VISIBLE else View.GONE
+            isEnabled = !state.syncInFlight && state.user != null
+            text = if (state.syncInFlight) getString(R.string.action_syncing) else getString(R.string.action_sync_now)
+        }
         binding.previewContainer.visibility = View.VISIBLE
         binding.previewPlaceholder.visibility = if (sessionActive) View.GONE else View.VISIBLE
         binding.sessionSummary.visibility = if (sessionActive) View.VISIBLE else View.GONE

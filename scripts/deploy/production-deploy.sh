@@ -178,6 +178,9 @@ compose_has_service() {
 apply_compose_stack() {
   local services=()
   local rendered_livekit_config="${repo_root}/infra/livekit.prod.generated.yaml"
+  local backend_logs_dir="${BACKEND_LOGS_DIR:-${repo_root}/logs/backend}"
+
+  mkdir -p "${backend_logs_dir}/archive"
 
   bash "${livekit_render_script}" "${repo_root}" "${production_env_file}" "${backend_env_file}" "${rendered_livekit_config}"
   bash "${livekit_validate_script}" "${repo_root}" "${production_env_file}" "${backend_env_file}" "${rendered_livekit_config}"
