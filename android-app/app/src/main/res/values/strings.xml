@@ -58,4 +58,11 @@
     <string name="baseline_dialog_copy">Copy Report</string>
     <string name="baseline_dialog_close">Close</string>
     <string name="baseline_report_copied">Baseline report copied to clipboard</string>
+
+    <!-- Kiosk Maintenance -->
+    <string name="kiosk_admin_dialog_title">Device Kiosk Maintenance</string>
+    <string name="kiosk_admin_dialog_message">Kiosk lockdown is temporarily paused. Choose an administrative action or resume kiosk mode.</string>
+    <string name="kiosk_admin_open_settings">Open Android Settings</string>
+    <string name="kiosk_admin_exit_android">Exit to Android Home</string>
+    <string name="kiosk_admin_resume">Resume Kiosk</string>
 </resources>

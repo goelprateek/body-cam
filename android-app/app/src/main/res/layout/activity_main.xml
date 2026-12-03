@@ -36,6 +36,7 @@
                 android:paddingVertical="28dp">
 
                 <FrameLayout
+                    android:id="@+id/loginLogoContainer"
                     android:layout_width="88dp"
                     android:layout_height="88dp"
                     android:background="@drawable/circle_background_translucent"

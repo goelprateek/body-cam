@@ -1,13 +1,18 @@
 package com.kriyanshtech.bodycam
 
+import android.Manifest
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
 import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModelProvider
@@ -16,8 +21,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -28,17 +36,33 @@ import com.kriyanshtech.bodycam.capture.CameraCapabilityProbe
 import com.kriyanshtech.bodycam.capture.DeviceCameraCapabilities
 import com.kriyanshtech.bodycam.capture.LightingScenario
 import com.kriyanshtech.bodycam.hardware.DeviceHardwareManager
+import com.kriyanshtech.bodycam.hardware.HardwareButtonDebouncer
+import com.kriyanshtech.bodycam.hardware.HardwareButtonEvent
+import com.kriyanshtech.bodycam.hardware.HardwareEventBus
+import com.kriyanshtech.bodycam.hardware.HardwareKeyGroup
+import com.kriyanshtech.bodycam.hardware.OemHardwareDiagnostics
+import com.kriyanshtech.bodycam.kiosk.KioskManager
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
+    sealed class HardwareUiSignal {
+        data object RequestHardwareRecordToggle : HardwareUiSignal()
+        data class ShowFeedback(val text: String) : HardwareUiSignal()
+    }
+
     private val authStore = AuthStore(application)
-    private val hardwareManager = DeviceHardwareManager(application)
+    private val hardwareManager = DeviceHardwareManager.getInstance(application)
     private val repository = BackendRepository(authStore)
+    private val buttonDebouncer = HardwareButtonDebouncer(clockMs = SystemClock::elapsedRealtime)
     private var captureService: CaptureService? = null
     private var previewView: PreviewView? = null
     private var previewLifecycleOwner: LifecycleOwner? = null
     private var isBound = false
     private var stateCollectionJob: Job? = null
+    private var lastAppliedSessionActive: Boolean = false
+
+    private val _hardwareUiSignals = MutableSharedFlow<HardwareUiSignal>(extraBufferCapacity = 16)
+    val hardwareUiSignals: SharedFlow<HardwareUiSignal> = _hardwareUiSignals.asSharedFlow()
 
     private val session = authStore.load()
     private var authToken: String? = session.token
@@ -49,6 +73,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             username = session.username,
             user = session.toUser(),
             oemHardwareAvailable = hardwareManager.isHardwareAvailable(),
+            laserActive = hardwareManager.laserActive.value,
+            nightVisionActive = hardwareManager.nightVisionActive.value,
+            strobeActive = hardwareManager.strobeActive.value,
+            torchActive = hardwareManager.torchActive.value,
             syncStatus = if (session.toUser() != null) "Ready to start session" else "Waiting for login"
         )
     )
@@ -84,11 +112,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             stateCollectionJob = viewModelScope.launch {
                 boundService.captureManager?.state?.collectLatest { runtime ->
                     val referenceSummary = _uiState.value.referenceNumber.trim()
-                    val effectiveTorchActive = if (hardwareManager.isHardwareAvailable()) {
-                        _uiState.value.torchActive
-                    } else {
-                        runtime.cameraXTorchActive
-                    }
+                    val effectiveTorchActive = hardwareManager.torchActive.value || runtime.cameraXTorchActive
                     _uiState.value = _uiState.value.copy(
                         isStreaming = runtime.isStreaming,
                         isCapturing = runtime.isCapturing,
@@ -122,8 +146,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         activeSessionId = runtime.sessionId
                     )
                     val sessionActive = runtime.isStreaming || runtime.isCapturing
-                    hardwareManager.setPilotLamp(sessionActive)
-                    hardwareManager.setKioskMode(sessionActive)
+                    if (lastAppliedSessionActive != sessionActive) {
+                        lastAppliedSessionActive = sessionActive
+                        hardwareManager.setPilotLamp(sessionActive)
+                        if (sessionActive || !KioskManager.isKioskEnforced(getApplication(), hardwareManager)) {
+                            hardwareManager.setKioskMode(sessionActive)
+                        }
+                    }
 
                 }
             }
@@ -163,9 +192,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             hardwareManager.torchActive.collect { active ->
-                if (hardwareManager.isHardwareAvailable()) {
-                    _uiState.value = _uiState.value.copy(torchActive = active)
-                }
+                val cameraXTorch = captureService?.captureManager?.state?.value?.cameraXTorchActive == true
+                _uiState.value = _uiState.value.copy(torchActive = active || cameraXTorch)
+            }
+        }
+        viewModelScope.launch {
+            HardwareEventBus.events.collect { event ->
+                handleHardwareEvent(event)
             }
         }
     }
@@ -212,52 +245,237 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return probed
     }
 
+    fun getOemDiagnostics(): OemHardwareDiagnostics = hardwareManager.probeDiagnostics()
+
     fun toggleLaser(): Boolean {
-        if (!hardwareManager.isHardwareAvailable()) {
-            _uiState.value = _uiState.value.copy(message = "Laser requires MCS8 bodycam hardware")
-            return false
+        val result = hardwareManager.toggleLaser()
+        if (result) {
+            _uiState.value = _uiState.value.copy(message = null)
+        } else {
+            val detail = hardwareManager.lastControlErrorMessage()
+            _uiState.value = _uiState.value.copy(
+                message = detail?.let { "Laser failed ($it)" } ?: "Laser requires MCS8 bodycam hardware"
+            )
         }
-        return hardwareManager.toggleLaser()
+        return result
     }
 
     fun toggleNightVision(): Boolean {
-        if (!hardwareManager.isHardwareAvailable()) {
-            _uiState.value = _uiState.value.copy(message = "IR Night Vision requires MCS8 bodycam hardware")
-            return false
-        }
         val result = hardwareManager.toggleNightVision()
         captureService?.captureManager?.syncHardwareState(
             nightVisionActive = hardwareManager.nightVisionActive.value,
             oemTorchActive = hardwareManager.torchActive.value
         )
+        if (result) {
+            _uiState.value = _uiState.value.copy(message = null)
+        } else {
+            val detail = hardwareManager.lastControlErrorMessage()
+            _uiState.value = _uiState.value.copy(
+                message = detail?.let { "IR Night Vision failed ($it)" }
+                    ?: "IR Night Vision requires MCS8 bodycam hardware"
+            )
+        }
         return result
     }
 
     fun toggleStrobe(): Boolean {
-        if (!hardwareManager.isHardwareAvailable()) {
-            _uiState.value = _uiState.value.copy(message = "Strobe requires MCS8 bodycam hardware")
-            return false
+        val result = hardwareManager.toggleStrobe()
+        if (result) {
+            _uiState.value = _uiState.value.copy(message = null)
+        } else {
+            val detail = hardwareManager.lastControlErrorMessage()
+            _uiState.value = _uiState.value.copy(
+                message = detail?.let { "Strobe failed ($it)" } ?: "Strobe requires MCS8 bodycam hardware"
+            )
         }
-        return hardwareManager.toggleStrobe()
+        return result
     }
 
     fun toggleTorch(): Boolean {
-        if (hardwareManager.isHardwareAvailable()) {
-            val result = hardwareManager.toggleTorch()
-            captureService?.captureManager?.syncHardwareState(
-                nightVisionActive = hardwareManager.nightVisionActive.value,
-                oemTorchActive = hardwareManager.torchActive.value
-            )
-            return result
+        val manager = captureService?.captureManager
+        val cameraXCurrentlyOn = manager?.state?.value?.cameraXTorchActive == true
+        val currentlyOn = hardwareManager.torchActive.value || cameraXCurrentlyOn || _uiState.value.torchActive
+        val targetOn = !currentlyOn
+
+        val applied = if (targetOn) {
+            val oemApplied = if (hardwareManager.isHardwareAvailable()) {
+                hardwareManager.setTorch(true)
+            } else {
+                false
+            }
+            val cameraXApplied = if (!oemApplied) {
+                manager?.setCameraXTorch(true) == true
+            } else {
+                false
+            }
+            oemApplied || cameraXApplied
+        } else {
+            val oemResult = if (hardwareManager.torchActive.value) hardwareManager.setTorch(false) else true
+            val cameraXResult = if (cameraXCurrentlyOn) manager.setCameraXTorch(false) else true
+            oemResult && cameraXResult
         }
-        val target = !_uiState.value.torchActive
-        val applied = captureService?.captureManager?.setCameraXTorch(target) == true
-        if (!applied) {
+
+        val nowCameraXOn = manager?.state?.value?.cameraXTorchActive == true
+        manager?.syncHardwareState(
+            nightVisionActive = hardwareManager.nightVisionActive.value,
+            oemTorchActive = hardwareManager.torchActive.value
+        )
+        if (applied) {
             _uiState.value = _uiState.value.copy(
-                message = "Flashlight requires an active camera with flash on this device"
+                torchActive = hardwareManager.torchActive.value || nowCameraXOn,
+                message = null
+            )
+        } else {
+            val detail = hardwareManager.lastControlErrorMessage()
+            _uiState.value = _uiState.value.copy(
+                torchActive = hardwareManager.torchActive.value || nowCameraXOn,
+                message = detail?.let {
+                    "Flashlight unavailable ($it; CameraX flash also inactive)"
+                } ?: "Flashlight requires an active camera with flash on this device"
             )
         }
         return applied
+    }
+
+    private fun handleHardwareEvent(event: HardwareButtonEvent) {
+        when (event) {
+            is HardwareButtonEvent.VideoKey -> {
+                if (buttonDebouncer.shouldHandle(HardwareKeyGroup.VIDEO)) {
+                    handleVideoKeyTrigger()
+                }
+            }
+            is HardwareButtonEvent.AudioKey -> {
+                if (buttonDebouncer.shouldHandle(HardwareKeyGroup.AUDIO) && !toggleNightVision()) {
+                    emitFeedback(_uiState.value.message ?: "IR Night Vision failed")
+                }
+            }
+            is HardwareButtonEvent.SosKey -> {
+                if (buttonDebouncer.shouldHandle(HardwareKeyGroup.SOS)) {
+                    if (toggleStrobe()) {
+                        emitFeedback(if (hardwareManager.strobeActive.value) "SOS Strobe ON" else "SOS Strobe OFF")
+                    } else {
+                        emitFeedback(_uiState.value.message ?: "Strobe failed")
+                    }
+                }
+            }
+            is HardwareButtonEvent.FnKey -> {
+                if (event.isLongPress) {
+                    if (buttonDebouncer.shouldHandle(HardwareKeyGroup.TORCH) && !toggleTorch()) {
+                        emitFeedback(_uiState.value.message ?: "Flashlight unavailable")
+                    }
+                } else {
+                    if (buttonDebouncer.shouldHandle(HardwareKeyGroup.FN) && !toggleLaser()) {
+                        emitFeedback(_uiState.value.message ?: "Laser failed")
+                    }
+                }
+            }
+            is HardwareButtonEvent.MarkKey -> {
+                if (event.isLongPress) {
+                    if (buttonDebouncer.shouldHandle(HardwareKeyGroup.MARK)) {
+                        val nextLowLight = !_uiState.value.lowLightRequested
+                        setLowLightMode(nextLowLight)
+                        emitFeedback(if (nextLowLight) "Low-Light Boost ON" else "Low-Light Boost OFF")
+                    }
+                } else {
+                    if (buttonDebouncer.shouldHandle(HardwareKeyGroup.TORCH) && !toggleTorch()) {
+                        emitFeedback(_uiState.value.message ?: "Flashlight unavailable")
+                    }
+                }
+            }
+            is HardwareButtonEvent.PicKey -> {
+                if (buttonDebouncer.shouldHandle(HardwareKeyGroup.PIC)) {
+                    _uiState.value = _uiState.value.copy(message = "Snapshot key pressed")
+                    emitFeedback("Snapshot key pressed")
+                }
+            }
+            is HardwareButtonEvent.PttKey -> {
+                val pttMsg = if (event.isDown) "PTT active" else "PTT released"
+                Log.d("MainViewModel", "OEM $pttMsg")
+                _uiState.value = _uiState.value.copy(message = pttMsg)
+            }
+            is HardwareButtonEvent.BatteryPlugChanged -> {
+                val batteryMsg = if (event.inserted) "Battery inserted" else "Battery removed"
+                Log.i("MainViewModel", "OEM $batteryMsg")
+                _uiState.value = _uiState.value.copy(message = batteryMsg)
+                emitFeedback(batteryMsg)
+            }
+            HardwareButtonEvent.Shutdown -> {
+                if (_uiState.value.isSessionActive) {
+                    stopSession()
+                }
+            }
+        }
+    }
+
+    private fun handleVideoKeyTrigger() {
+        val state = _uiState.value
+        if (state.isSessionActive) {
+            stopSession()
+            return
+        }
+        if (state.user != null && state.referenceNumber.isNotBlank() && hasCapturePermissions()) {
+            startSession()
+            return
+        }
+        _hardwareUiSignals.tryEmit(HardwareUiSignal.RequestHardwareRecordToggle)
+    }
+
+    private fun hasCapturePermissions(): Boolean {
+        val context = getApplication<Application>()
+        return ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun emitFeedback(text: String) {
+        _hardwareUiSignals.tryEmit(HardwareUiSignal.ShowFeedback(text))
+    }
+
+    fun handlePhysicalKeyEvent(keyCode: Int, keyName: String, scanCode: Int): Boolean {
+        if (keyCode != KeyEvent.KEYCODE_BACK &&
+            keyCode != KeyEvent.KEYCODE_HOME &&
+            keyCode != KeyEvent.KEYCODE_APP_SWITCH
+        ) {
+            hardwareManager.recordHardwareKeyEvent(keyCode, keyName, scanCode)
+        }
+        return when (keyCode) {
+            KeyEvent.KEYCODE_CAMERA,
+            KeyEvent.KEYCODE_BUTTON_1 -> {
+                if (buttonDebouncer.shouldHandle(HardwareKeyGroup.VIDEO)) {
+                    handleVideoKeyTrigger()
+                }
+                true
+            }
+            KeyEvent.KEYCODE_F1,
+            KeyEvent.KEYCODE_BUTTON_2 -> {
+                if (buttonDebouncer.shouldHandle(HardwareKeyGroup.FN) && !toggleLaser()) {
+                    emitFeedback(_uiState.value.message ?: "Laser failed")
+                }
+                true
+            }
+            KeyEvent.KEYCODE_F2,
+            KeyEvent.KEYCODE_BUTTON_3,
+            KeyEvent.KEYCODE_EXPLORER -> {
+                if (buttonDebouncer.shouldHandle(HardwareKeyGroup.AUDIO) && !toggleNightVision()) {
+                    emitFeedback(_uiState.value.message ?: "IR Night Vision failed")
+                }
+                true
+            }
+            KeyEvent.KEYCODE_F3,
+            KeyEvent.KEYCODE_BUTTON_4 -> {
+                if (buttonDebouncer.shouldHandle(HardwareKeyGroup.SOS) && !toggleStrobe()) {
+                    emitFeedback(_uiState.value.message ?: "Strobe failed")
+                }
+                true
+            }
+            KeyEvent.KEYCODE_FOCUS,
+            KeyEvent.KEYCODE_CALL -> {
+                if (buttonDebouncer.shouldHandle(HardwareKeyGroup.TORCH) && !toggleTorch()) {
+                    emitFeedback(_uiState.value.message ?: "Flashlight unavailable")
+                }
+                true
+            }
+            else -> false
+        }
     }
 
     fun updateUsername(username: String) {
@@ -535,7 +753,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
-        hardwareManager.turnOffAllPeripherals()
+        if (!_uiState.value.isSessionActive) {
+            hardwareManager.turnOffAllPeripherals()
+            if (lastAppliedSessionActive && !KioskManager.isKioskEnforced(getApplication(), hardwareManager)) {
+                hardwareManager.setKioskMode(false)
+            }
+        }
         if (isBound) {
             getApplication<Application>().unbindService(serviceConnection)
             isBound = false

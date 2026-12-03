@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "body-cam-android"
 include(":app")
+include(":mcs8-stubs")

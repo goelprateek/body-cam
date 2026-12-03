@@ -5,17 +5,51 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import mcs8.mdm.PolicyManager
+import java.time.Instant
+
+data class OemHardwareDiagnostics(
+    val classPresent: Boolean,
+    val classLoaderName: String?,
+    val methodProbes: Map<String, String>,
+    val declaredMethods: List<String>,
+    val lastControlOutcome: String?,
+    val lastBroadcast: String?,
+    val lastKeyEvent: String?
+) {
+    fun toReportText(): String = buildString {
+        appendLine("--- OEM MCS8 Diagnostics ---")
+        if (classPresent) {
+            appendLine("PolicyManager Class: Present (${classLoaderName ?: "unknown"})")
+        } else {
+            appendLine("PolicyManager Class: Not Found")
+        }
+        methodProbes.forEach { (name, result) ->
+            appendLine("$name: $result")
+        }
+        appendLine("Last Control: ${lastControlOutcome ?: "None yet"}")
+        appendLine("Last Broadcast: ${lastBroadcast ?: "None yet"}")
+        appendLine("Last KeyEvent: ${lastKeyEvent ?: "None yet"}")
+        if (declaredMethods.isNotEmpty()) {
+            append("ROM PolicyManager Methods (${declaredMethods.size}): ")
+            append(declaredMethods.joinToString(", "))
+        } else {
+            append("ROM PolicyManager Methods: Unavailable")
+        }
+    }
+}
 
 /**
  * Service to manage body-worn camera hardware controls (Laser, IR Night Vision,
- * Warning Strobe, Torch, and Device Telemetry) via the MCS8 PolicyManager.
+ * Warning Strobe, Torch, Pilot LED, Kiosk Lock, and Device Telemetry) via the MCS8 PolicyManager.
  *
- * All hardware calls are guarded against platform mismatches (e.g., standard phones or emulators).
+ * Shared across the process via [getInstance] so UI, foreground service, and hardware broadcast
+ * triggers observe consistent state.
  */
-class DeviceHardwareManager(private val context: Context) {
-
-    private val tag = "DeviceHardwareManager"
+class DeviceHardwareManager internal constructor(
+    private val client: Mcs8PolicyClient,
+    private val logWarn: (String, Throwable?) -> Unit = { msg, err -> Log.w(TAG, msg, err) },
+    private val logDebug: (String) -> Unit = { msg -> Log.d(TAG, msg) }
+) {
 
     private val _laserActive = MutableStateFlow(false)
     val laserActive: StateFlow<Boolean> = _laserActive.asStateFlow()
@@ -32,13 +66,40 @@ class DeviceHardwareManager(private val context: Context) {
     private val _pilotLampActive = MutableStateFlow(false)
     val pilotLampActive: StateFlow<Boolean> = _pilotLampActive.asStateFlow()
 
+    @Volatile
+    private var lastControlOutcome: String? = null
+
+    @Volatile
+    private var lastControlError: String? = null
+
+    @Volatile
+    private var lastBroadcast: String? = null
+
+    @Volatile
+    private var lastKeyEvent: String? = null
+
+    init {
+        if (client.isClassPresent()) {
+            runCatching { client.getIrLedState() }
+                .onSuccess { active -> _nightVisionActive.value = active }
+        }
+    }
+
     /**
-     * Check if OEM PolicyManager hardware interfaces are active on this device.
+     * Check if OEM PolicyManager hardware class is available in the device runtime.
      */
-    fun isHardwareAvailable(): Boolean {
-        return runCatching {
-            PolicyManager.getDeviceSn() != null
-        }.isSuccess
+    fun isHardwareAvailable(): Boolean = client.isClassPresent()
+
+    fun lastControlErrorMessage(): String? = lastControlError
+
+    fun recordHardwareBroadcast(action: String) {
+        lastBroadcast = "$action @ ${Instant.now()}"
+        logDebug("Recorded OEM broadcast: $lastBroadcast")
+    }
+
+    fun recordHardwareKeyEvent(keyCode: Int, keyName: String, scanCode: Int) {
+        lastKeyEvent = "$keyName ($keyCode, scan=$scanCode) @ ${Instant.now()}"
+        logDebug("Recorded hardware key event: $lastKeyEvent")
     }
 
     /**
@@ -47,31 +108,39 @@ class DeviceHardwareManager(private val context: Context) {
     fun toggleLaser(): Boolean {
         val nextState = !_laserActive.value
         return runCatching {
-            PolicyManager.laserLightEnabled(nextState)
+            client.laserLightEnabled(nextState)
             _laserActive.value = nextState
-            Log.d(tag, "Laser state toggled to: $nextState")
+            recordControlSuccess("laserLightEnabled($nextState)")
+            logDebug("Laser state toggled to: $nextState")
             true
         }.getOrElse { error ->
-            Log.w(tag, "Failed to toggle laser (may not be running on MCS8 bodycam): ${error.message}")
-            _laserActive.value = false
+            recordControlFailure("toggle laser", "laserLightEnabled($nextState)", error)
             false
         }
     }
 
     /**
-     * Toggles infrared night vision (IR LEDs + Motorized IR-Cut filter).
+     * Toggles infrared night vision (IR LEDs + optional motorized IR-Cut filter).
      */
     fun toggleNightVision(): Boolean {
         val nextState = !_nightVisionActive.value
         return runCatching {
-            PolicyManager.irLedEnable(nextState)
-            PolicyManager.irCutEnable(nextState)
+            client.irLedEnable(nextState)
             _nightVisionActive.value = nextState
-            Log.d(tag, "Night Vision state toggled to: $nextState")
+            recordControlSuccess("irLedEnable($nextState)")
+            runCatching {
+                client.irCutEnable(nextState)
+            }.onFailure { irCutError ->
+                lastControlOutcome = "${lastControlOutcome} (irCut skipped: ${irCutError.javaClass.simpleName})"
+                logWarn(
+                    "Optional irCutEnable($nextState) skipped/unsupported (${irCutError.javaClass.simpleName}): ${irCutError.message}",
+                    irCutError
+                )
+            }
+            logDebug("Night Vision state toggled to: $nextState")
             true
         }.getOrElse { error ->
-            Log.w(tag, "Failed to toggle night vision: ${error.message}")
-            _nightVisionActive.value = false
+            recordControlFailure("toggle night vision", "irLedEnable($nextState)", error)
             false
         }
     }
@@ -82,45 +151,49 @@ class DeviceHardwareManager(private val context: Context) {
     fun toggleStrobe(): Boolean {
         val nextState = !_strobeActive.value
         return runCatching {
-            PolicyManager.strobeLightEnable(nextState)
+            client.strobeLightEnable(nextState)
             _strobeActive.value = nextState
-            Log.d(tag, "Strobe state toggled to: $nextState")
+            recordControlSuccess("strobeLightEnable($nextState)")
+            logDebug("Strobe state toggled to: $nextState")
             true
         }.getOrElse { error ->
-            Log.w(tag, "Failed to toggle strobe: ${error.message}")
-            _strobeActive.value = false
+            recordControlFailure("toggle strobe", "strobeLightEnable($nextState)", error)
             false
         }
     }
 
     /**
-     * Toggles camera flash / LED torch illumination.
+     * Explicitly sets OEM white flash/torch illumination to [enabled].
      */
-    fun toggleTorch(): Boolean {
-        val nextState = !_torchActive.value
+    fun setTorch(enabled: Boolean): Boolean {
         return runCatching {
-            PolicyManager.openFlash(nextState)
-            _torchActive.value = nextState
-            Log.d(tag, "Torch state toggled to: $nextState")
+            client.openFlash(enabled)
+            _torchActive.value = enabled
+            recordControlSuccess("openFlash($enabled)")
+            logDebug("OEM torch set to: $enabled")
             true
         }.getOrElse { error ->
-            Log.w(tag, "Failed to toggle torch: ${error.message}")
-            _torchActive.value = false
+            recordControlFailure("set torch", "openFlash($enabled)", error)
             false
         }
     }
+
+    /**
+     * Toggles camera flash / LED torch illumination via OEM interface.
+     */
+    fun toggleTorch(): Boolean = setTorch(!_torchActive.value)
 
     /**
      * Sets pilot status lamp (recording indicator LED on bodycam).
      */
     fun setPilotLamp(enabled: Boolean): Boolean {
         return runCatching {
-            PolicyManager.pilotLampOpen(enabled)
+            client.pilotLampOpen(enabled)
             _pilotLampActive.value = enabled
+            recordControlSuccess("pilotLampOpen($enabled)")
             true
         }.getOrElse { error ->
-            Log.w(tag, "Failed to set pilot lamp: ${error.message}")
-            _pilotLampActive.value = enabled
+            recordControlFailure("set pilot lamp", "pilotLampOpen($enabled)", error)
             false
         }
     }
@@ -130,7 +203,7 @@ class DeviceHardwareManager(private val context: Context) {
      */
     fun getDeviceSerialNumber(): String? {
         return runCatching {
-            PolicyManager.getDeviceSn()?.takeIf { it.isNotBlank() }
+            client.getDeviceSn()?.takeIf { it.isNotBlank() }
         }.getOrNull()
     }
 
@@ -139,7 +212,7 @@ class DeviceHardwareManager(private val context: Context) {
      */
     fun getDeviceImei(): String? {
         return runCatching {
-            PolicyManager.getDeviceImei()?.takeIf { it.isNotBlank() }
+            client.getDeviceImei()?.takeIf { it.isNotBlank() }
         }.getOrNull()
     }
 
@@ -148,7 +221,7 @@ class DeviceHardwareManager(private val context: Context) {
      */
     fun getExternalSdCardPath(): String? {
         return runCatching {
-            PolicyManager.getExternalSDCard()?.takeIf { it.isNotBlank() }
+            client.getExternalSDCard()?.takeIf { it.isNotBlank() }
         }.getOrNull()
     }
 
@@ -157,42 +230,145 @@ class DeviceHardwareManager(private val context: Context) {
      */
     fun getPhotosensitiveLevel(): Int? {
         return runCatching {
-            PolicyManager.getPhotosensitive()
+            client.getPhotosensitive()
         }.getOrNull()
     }
 
     /**
-     * Controls status bar pull-down lockdown (kiosk mode).
-     * @param enabled true to lock down (disable drop), false to allow normal drop
+     * Controls status bar pull-down & notification bar lockdown (kiosk mode).
+     * Isolates both calls independently and succeeds if at least one OEM control succeeds.
+     * @param enabled true to lock down (disable status drop & notification bar), false to re-enable
      */
     fun setKioskMode(enabled: Boolean): Boolean {
-        return runCatching {
-            PolicyManager.setStatusBarDropEnable(!enabled)
-            true
-        }.getOrElse { error ->
-            Log.w(tag, "Failed to update kiosk status bar lock: ${error.message}")
-            false
+        val barEnabled = !enabled
+        val dropOutcome = runCatching { client.setStatusBarDropEnable(barEnabled) }
+        val notifOutcome = runCatching { client.setNotificationBarEnable(barEnabled) }
+
+        val dropSuccess = dropOutcome.isSuccess
+        val notifSuccess = notifOutcome.isSuccess
+
+        if (dropSuccess && notifSuccess) {
+            recordControlSuccess("setKioskMode(enabled=$enabled -> statusDrop=$barEnabled, notifBar=$barEnabled)")
+            return true
         }
+
+        val errors = buildList {
+            dropOutcome.exceptionOrNull()?.let { add("statusDrop: ${formatException(it)}") }
+            notifOutcome.exceptionOrNull()?.let { add("notifBar: ${formatException(it)}") }
+        }.joinToString("; ")
+
+        if (dropSuccess || notifSuccess) {
+            lastControlOutcome = "setKioskMode(enabled=$enabled) -> partial OK ($errors)"
+            lastControlError = null
+            logWarn("Partial kiosk mode update ($errors)", dropOutcome.exceptionOrNull() ?: notifOutcome.exceptionOrNull())
+            return true
+        }
+
+        val firstError = dropOutcome.exceptionOrNull() ?: notifOutcome.exceptionOrNull()
+            ?: IllegalStateException("Kiosk bar controls unavailable")
+        lastControlOutcome = "setKioskMode(enabled=$enabled) -> $errors"
+        lastControlError = errors
+        logWarn("Failed to update kiosk status/notification bar lock ($errors)", firstError)
+        return false
     }
 
     /**
-     * Resets/turns off all hardware illumination (safe cleanup on session end or activity destroy).
+     * Resets/turns off all hardware illumination (safe cleanup on session end, shutdown, or exit).
+     * Each peripheral is isolated so one unsupported/throwing method never blocks the others.
      */
     fun turnOffAllPeripherals() {
-        runCatching {
-            if (_laserActive.value) PolicyManager.laserLightEnabled(false)
-            if (_nightVisionActive.value) {
-                PolicyManager.irLedEnable(false)
-                PolicyManager.irCutEnable(false)
+        if (client.isClassPresent()) {
+            val shutdownCalls = listOf<Pair<String, () -> Unit>>(
+                "laserLightEnabled(false)" to { client.laserLightEnabled(false) },
+                "irLedEnable(false)" to { client.irLedEnable(false) },
+                "irCutEnable(false)" to { client.irCutEnable(false) },
+                "strobeLightEnable(false)" to { client.strobeLightEnable(false) },
+                "openFlash(false)" to { client.openFlash(false) },
+                "pilotLampOpen(false)" to { client.pilotLampOpen(false) }
+            )
+            shutdownCalls.forEach { (op, call) ->
+                runCatching { call() }
+                    .onFailure { error ->
+                        logWarn("Cleanup $op failed (${error.javaClass.simpleName}): ${error.message}", error)
+                    }
             }
-            if (_strobeActive.value) PolicyManager.strobeLightEnable(false)
-            if (_torchActive.value) PolicyManager.openFlash(false)
-            if (_pilotLampActive.value) PolicyManager.pilotLampOpen(false)
         }
         _laserActive.value = false
         _nightVisionActive.value = false
         _strobeActive.value = false
         _torchActive.value = false
         _pilotLampActive.value = false
+    }
+
+    /**
+     * Probes every non-destructive PolicyManager getter and returns detailed diagnostics.
+     */
+    fun probeDiagnostics(): OemHardwareDiagnostics {
+        val present = client.isClassPresent()
+        val loader = if (present) client.classLoaderName() else null
+        val methods = if (present) client.listDeclaredMethodSignatures() else emptyList()
+        val probes = linkedMapOf<String, String>()
+        if (present) {
+            probes["getDeviceSn"] = probeCall { client.getDeviceSn() }
+            probes["getDeviceImei"] = probeCall { client.getDeviceImei() }
+            probes["getIrLedState"] = probeCall { client.getIrLedState() }
+            probes["getIrCutStatus"] = probeCall { client.getIrCutStatus() }
+            probes["getPhotosensitive"] = probeCall { client.getPhotosensitive() }
+            probes["getExternalSDCard"] = probeCall { client.getExternalSDCard() }
+            probes["getStatusBarDropEnable"] = probeCall { client.getStatusBarDropEnable() }
+            probes["getNotificationBarEnable"] = probeCall { client.getNotificationBarEnable() }
+        }
+        return OemHardwareDiagnostics(
+            classPresent = present,
+            classLoaderName = loader,
+            methodProbes = probes,
+            declaredMethods = methods,
+            lastControlOutcome = lastControlOutcome,
+            lastBroadcast = lastBroadcast,
+            lastKeyEvent = lastKeyEvent
+        )
+    }
+
+    private inline fun probeCall(block: () -> Any?): String {
+        return runCatching { block() }.fold(
+            onSuccess = { value -> "OK: ${value ?: "<null>"}" },
+            onFailure = { error -> formatException(error) }
+        )
+    }
+
+    private fun recordControlSuccess(operation: String) {
+        lastControlOutcome = "$operation -> OK"
+        lastControlError = null
+    }
+
+    private fun recordControlFailure(actionDescription: String, operation: String, error: Throwable) {
+        val summary = formatException(error)
+        lastControlOutcome = "$operation -> $summary"
+        lastControlError = summary
+        logWarn("Failed to $actionDescription ($summary)", error)
+    }
+
+    private fun formatException(error: Throwable): String {
+        val msg = error.message?.takeIf { it.isNotBlank() }
+        return if (msg != null) {
+            "ERR: ${error.javaClass.simpleName}: $msg"
+        } else {
+            "ERR: ${error.javaClass.simpleName}"
+        }
+    }
+
+    companion object {
+        private const val TAG = "DeviceHardwareManager"
+
+        @Volatile
+        private var instance: DeviceHardwareManager? = null
+
+        fun getInstance(context: Context): DeviceHardwareManager {
+            return instance ?: synchronized(this) {
+                instance ?: DeviceHardwareManager(client = SystemMcs8PolicyClient).also { created ->
+                    instance = created
+                }
+            }
+        }
     }
 }

@@ -62,3 +62,16 @@ Build examples (macOS/Linux):
 - `./gradlew assembleDevDebug`
 - `./gradlew assembleStagingDebug`
 - `./gradlew assembleProdRelease`
+
+## Dedicated Device / Kiosk Provisioning (MCS8 Production)
+
+The `prod` flavor (`BuildConfig.KIOSK_MODE_ENABLED = true`) enables dedicated single-app kiosk mode so production bodycams boot directly into BodyCam full-screen and block access to default Android UI:
+
+- **Home Launcher & Boot Auto-Start (`prod` only):** `app/src/prod/AndroidManifest.xml` registers `MainActivity` as a `CATEGORY_HOME` launcher, and `BootCompletedReceiver` launches `MainActivity` on `BOOT_COMPLETED`. `dev` and `staging` flavors keep standard phone launcher behavior.
+- **Full-Screen & OEM Bar Lockdown:** On MCS8 hardware / default Home / Device Owner builds, BodyCam hides system bars (`WindowInsetsControllerCompat`), blocks Back navigation, and disables both `PolicyManager.setStatusBarDropEnable(false)` and `PolicyManager.setNotificationBarEnable(false)`.
+- **Android Device Owner Lock Task Provisioning (strongest lockdown):** For dedicated production bodycams (before adding Google/user accounts, or after a factory reset), set BodyCam as Device Owner once over USB ADB:
+  ```bash
+  adb shell dpm set-device-owner com.kriyanshtech.bodycam/.kiosk.BodyCamDeviceAdminReceiver
+  ```
+  When provisioned as Device Owner, Android pins BodyCam as persistent Home, disables system status bar pull-downs/Recents/Home escape via Lock Task mode (`LOCK_TASK_FEATURE_NONE`), and prevents users from exiting the app.
+- **Technician Exit Hatch (7-Tap Gesture):** Rapidly tap the Karebo **logo** on the login screen (or the operator **avatar initials** circle in the top-left of the session screen) **7 times** to pause kiosk lockdown and open **Open Android Settings**, **Exit to Android Home**, or **Resume Kiosk**.

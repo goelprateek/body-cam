@@ -36,6 +36,8 @@ spring:
         format_sql: true
         jdbc:
           time_zone: UTC
+        type:
+          json_format_mapper: jackson3
   flyway:
     enabled: true
   lifecycle:

@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
@@ -22,6 +23,7 @@ import java.util.concurrent.TimeUnit
 import android.widget.Toast
 import androidx.core.widget.doAfterTextChanged
 import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
@@ -33,9 +35,11 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.kriyanshtech.bodycam.capture.LightingScenario
 import com.kriyanshtech.bodycam.databinding.ActivityMainBinding
+import com.kriyanshtech.bodycam.hardware.DeviceHardwareManager
+import com.kriyanshtech.bodycam.kiosk.KioskManager
+import com.kriyanshtech.bodycam.kiosk.SecretTapDetector
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import com.kriyanshtech.bodycam.hardware.DeviceButtonReceiver
 import com.kriyanshtech.bodycam.remote.RemoteTriggerReceiver
 
 class MainActivity : ComponentActivity() {
@@ -64,6 +68,11 @@ class MainActivity : ComponentActivity() {
     private var sessionStartTime: Long = 0L
     private var timerJob: Job? = null
     private var baselineDialog: AlertDialog? = null
+    private var kioskAdminDialog: AlertDialog? = null
+    private val kioskExitTapDetector = SecretTapDetector(
+        requiredTaps = 7,
+        clockMs = SystemClock::elapsedRealtime
+    )
     private val blinkAnimation by lazy {
         AlphaAnimation(1f, 0f).apply {
             duration = 500
@@ -77,11 +86,36 @@ class MainActivity : ComponentActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        onBackPressedDispatcher.addCallback(this) {
+            val hardwareManager = DeviceHardwareManager.getInstance(this@MainActivity)
+            if (!KioskManager.isKioskEnforced(this@MainActivity, hardwareManager)) {
+                isEnabled = false
+                try {
+                    onBackPressedDispatcher.onBackPressed()
+                } finally {
+                    isEnabled = true
+                }
+            }
+        }
+
+        KioskManager.applyKioskIfRequired(this, DeviceHardwareManager.getInstance(this))
         viewModel.bindPreview(binding.previewView)
         requestNeededPermissions()
         bindActions()
         observeState()
         handleIncomingIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        KioskManager.applyKioskIfRequired(this, DeviceHardwareManager.getInstance(this))
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            KioskManager.applyKioskIfRequired(this, DeviceHardwareManager.getInstance(this))
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -93,44 +127,12 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         baselineDialog?.dismiss()
         baselineDialog = null
+        kioskAdminDialog?.dismiss()
+        kioskAdminDialog = null
         timerJob?.cancel()
         viewModel.unbindPreview()
         super.onDestroy()
     }
-
-    private val buttonReceiver = DeviceButtonReceiver(object : DeviceButtonReceiver.Listener {
-        override fun onVideoKeyPressed(isLongPress: Boolean) {
-            handleHardwareRecordTrigger()
-        }
-
-        override fun onAudioKeyPressed(isLongPress: Boolean) {
-            if (!viewModel.toggleNightVision()) {
-                Toast.makeText(this@MainActivity, "IR Night Vision requires MCS8 bodycam hardware", Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        override fun onSosKeyPressed(isLongPress: Boolean) {
-            if (viewModel.toggleStrobe()) {
-                Toast.makeText(this@MainActivity, "Emergency SOS Strobe Toggled", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this@MainActivity, "Strobe requires MCS8 bodycam hardware", Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        override fun onFnKeyPressed(isLongPress: Boolean) {
-            if (!viewModel.toggleLaser()) {
-                Toast.makeText(this@MainActivity, "Laser requires MCS8 bodycam hardware", Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        override fun onPicKeyPressed(isLongPress: Boolean) {
-            Toast.makeText(this@MainActivity, "Snapshot key pressed", Toast.LENGTH_SHORT).show()
-        }
-
-        override fun onPttKeyChanged(isDown: Boolean) {
-            // Push-to-talk handler
-        }
-    })
 
     private val remoteTriggerReceiver = RemoteTriggerReceiver(object : RemoteTriggerReceiver.Listener {
         override fun onRemoteStartTriggered(payload: RemoteTriggerReceiver.RemoteStartPayload) {
@@ -149,14 +151,6 @@ class MainActivity : ComponentActivity() {
         runCatching {
             ContextCompat.registerReceiver(
                 this,
-                buttonReceiver,
-                DeviceButtonReceiver.createIntentFilter(),
-                ContextCompat.RECEIVER_EXPORTED
-            )
-        }
-        runCatching {
-            ContextCompat.registerReceiver(
-                this,
                 remoteTriggerReceiver,
                 RemoteTriggerReceiver.createIntentFilter(),
                 ContextCompat.RECEIVER_EXPORTED
@@ -165,7 +159,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        runCatching { unregisterReceiver(buttonReceiver) }
         runCatching { unregisterReceiver(remoteTriggerReceiver) }
         super.onStop()
     }
@@ -379,15 +372,33 @@ class MainActivity : ComponentActivity() {
 
         binding.btnHardwareLaser.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            viewModel.toggleLaser()
+            if (!viewModel.toggleLaser()) {
+                Toast.makeText(
+                    this,
+                    viewModel.uiState.value.message ?: "Laser unavailable",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
         binding.btnHardwareNightVision.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            viewModel.toggleNightVision()
+            if (!viewModel.toggleNightVision()) {
+                Toast.makeText(
+                    this,
+                    viewModel.uiState.value.message ?: "IR Night Vision unavailable",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
         binding.btnHardwareStrobe.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            viewModel.toggleStrobe()
+            if (!viewModel.toggleStrobe()) {
+                Toast.makeText(
+                    this,
+                    viewModel.uiState.value.message ?: "Strobe unavailable",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
         binding.btnHardwareTorch.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -402,6 +413,54 @@ class MainActivity : ComponentActivity() {
         binding.btnDeviceBaseline.setOnClickListener {
             showDeviceBaselineDialog()
         }
+        binding.loginLogoContainer.setOnClickListener {
+            handleAdminKioskTap()
+        }
+        binding.userAvatarInitials.setOnClickListener {
+            handleAdminKioskTap()
+        }
+    }
+
+    private fun handleAdminKioskTap() {
+        val hardwareManager = DeviceHardwareManager.getInstance(this)
+        if (!KioskManager.isKioskApplicable(this, hardwareManager)) {
+            return
+        }
+        if (!kioskExitTapDetector.onTap()) {
+            return
+        }
+        KioskManager.pauseKioskForAdmin(this, hardwareManager)
+        showKioskAdminDialog(hardwareManager)
+    }
+
+    private fun showKioskAdminDialog(hardwareManager: DeviceHardwareManager) {
+        if (isFinishing || isDestroyed) {
+            return
+        }
+        kioskAdminDialog?.dismiss()
+        kioskAdminDialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.kiosk_admin_dialog_title)
+            .setMessage(R.string.kiosk_admin_dialog_message)
+            .setCancelable(false)
+            .setPositiveButton(R.string.kiosk_admin_open_settings) { _, _ ->
+                Toast.makeText(
+                    this,
+                    "Kiosk paused - tap 7 times again in BodyCam to resume",
+                    Toast.LENGTH_LONG
+                ).show()
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_SETTINGS))
+                }.onFailure {
+                    Toast.makeText(this, "Unable to open Android Settings", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNeutralButton(R.string.kiosk_admin_exit_android) { _, _ ->
+                KioskManager.releasePersistentHomeAndExit(this, hardwareManager)
+            }
+            .setNegativeButton(R.string.kiosk_admin_resume) { _, _ ->
+                KioskManager.resumeKiosk(this, hardwareManager)
+            }
+            .show()
     }
 
     private fun showDeviceBaselineDialog() {
@@ -410,29 +469,47 @@ class MainActivity : ComponentActivity() {
             if (isFinishing || isDestroyed) {
                 return@launch
             }
-            val reportText = caps?.toBaselineReportText()
-                ?: getString(R.string.baseline_dialog_unavailable)
+            val hardwareManager = DeviceHardwareManager.getInstance(this@MainActivity)
+            val diagnosticsText = viewModel.getOemDiagnostics().toReportText()
+            val kioskText = KioskManager.getDiagnostics(this@MainActivity, hardwareManager).toReportText()
+            val reportText = buildString {
+                appendLine(caps?.toBaselineReportText() ?: getString(R.string.baseline_dialog_unavailable))
+                appendLine()
+                appendLine(diagnosticsText)
+                appendLine()
+                append(kioskText)
+            }
             baselineDialog?.dismiss()
-            val builder = MaterialAlertDialogBuilder(this@MainActivity)
+            baselineDialog = MaterialAlertDialogBuilder(this@MainActivity)
                 .setTitle(R.string.baseline_dialog_title)
                 .setMessage(reportText)
                 .setNegativeButton(R.string.baseline_dialog_close, null)
-            if (caps != null) {
-                builder.setPositiveButton(R.string.baseline_dialog_copy) { _, _ ->
+                .setPositiveButton(R.string.baseline_dialog_copy) { _, _ ->
                     val clipboard = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager
                     clipboard?.setPrimaryClip(ClipData.newPlainText("BodyCam W01 Baseline", reportText))
                     Toast.makeText(this@MainActivity, R.string.baseline_report_copied, Toast.LENGTH_SHORT).show()
                 }
-            }
-            baselineDialog = builder.show()
+                .show()
         }
     }
 
     private fun observeState() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.uiState.collect { state ->
-                    render(state)
+                launch {
+                    viewModel.uiState.collect { state ->
+                        render(state)
+                    }
+                }
+                launch {
+                    viewModel.hardwareUiSignals.collect { signal ->
+                        when (signal) {
+                            MainViewModel.HardwareUiSignal.RequestHardwareRecordToggle -> handleHardwareRecordTrigger()
+                            is MainViewModel.HardwareUiSignal.ShowFeedback -> {
+                                Toast.makeText(this@MainActivity, signal.text, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -779,49 +856,16 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        when (keyCode) {
-            KeyEvent.KEYCODE_CAMERA,
-            KeyEvent.KEYCODE_BUTTON_1 -> {
-                if (event?.repeatCount == 0) {
-                    handleHardwareRecordTrigger()
-                }
-                return true
-            }
-            KeyEvent.KEYCODE_F1,
-            KeyEvent.KEYCODE_BUTTON_2 -> {
-                if (event?.repeatCount == 0 && !viewModel.toggleLaser()) {
-                    Toast.makeText(this, "Laser requires MCS8 bodycam hardware", Toast.LENGTH_SHORT).show()
-                }
-                return true
-            }
-            KeyEvent.KEYCODE_F2,
-            KeyEvent.KEYCODE_BUTTON_3,
-            KeyEvent.KEYCODE_EXPLORER -> {
-                if (event?.repeatCount == 0 && !viewModel.toggleNightVision()) {
-                    Toast.makeText(this, "IR Night Vision requires MCS8 bodycam hardware", Toast.LENGTH_SHORT).show()
-                }
-                return true
-            }
-            KeyEvent.KEYCODE_F3,
-            KeyEvent.KEYCODE_BUTTON_4 -> {
-                if (event?.repeatCount == 0 && !viewModel.toggleStrobe()) {
-                    Toast.makeText(this, "Strobe requires MCS8 bodycam hardware", Toast.LENGTH_SHORT).show()
-                }
-                return true
-            }
-            KeyEvent.KEYCODE_FOCUS,
-            KeyEvent.KEYCODE_CALL -> {
-                if (event?.repeatCount == 0 && !viewModel.toggleTorch()) {
-                    Toast.makeText(
-                        this,
-                        viewModel.uiState.value.message ?: "Flashlight unavailable right now",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+        if (event == null || event.repeatCount == 0) {
+            val handled = viewModel.handlePhysicalKeyEvent(
+                keyCode = keyCode,
+                keyName = KeyEvent.keyCodeToString(keyCode),
+                scanCode = event?.scanCode ?: 0
+            )
+            if (handled) {
                 return true
             }
         }
         return super.onKeyDown(keyCode, event)
-
     }
 }
