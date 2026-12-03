@@ -1,39 +1,44 @@
 package com.kriyanshtech.bodycam.recording.service;
 
-import io.minio.BucketExistsArgs;
-import io.minio.GetObjectArgs;
-import io.minio.GetPresignedObjectUrlArgs;
-import io.minio.MakeBucketArgs;
-import io.minio.MinioClient;
-import io.minio.PutObjectArgs;
-import io.minio.RemoveObjectArgs;
-import io.minio.StatObjectArgs;
-import io.minio.http.Method;
+import com.kriyanshtech.bodycam.config.AppProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
-
-import com.kriyanshtech.bodycam.config.AppProperties;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.BucketAlreadyExistsException;
+import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
+import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
 
 import java.io.InputStream;
+import java.time.Duration;
 
 @Service
 public class ObjectStorageService {
     private static final Logger log = LoggerFactory.getLogger(ObjectStorageService.class);
 
     private final AppProperties appProperties;
-    private final MinioClient internalMinioClient;
-    private final MinioClient publicMinioClient;
+    private final S3Client s3Client;
+    private final S3Presigner s3Presigner;
 
     public ObjectStorageService(
             AppProperties appProperties,
-            @Qualifier("internalMinioClient") MinioClient internalMinioClient,
-            @Qualifier("publicMinioClient") MinioClient publicMinioClient
+            S3Client s3Client,
+            S3Presigner s3Presigner
     ) {
         this.appProperties = appProperties;
-        this.internalMinioClient = internalMinioClient;
-        this.publicMinioClient = publicMinioClient;
+        this.s3Client = s3Client;
+        this.s3Presigner = s3Presigner;
         if (appProperties != null && appProperties.storage() != null) {
             log.info(
                     "Initialized object storage endpoint={} publicUrl={} bucket={} region={}",
@@ -46,32 +51,45 @@ public class ObjectStorageService {
     }
 
     public void upload(String objectKey, InputStream inputStream, long size, String contentType) {
+        String bucket = appProperties.storage().bucket();
         try {
             ensureBucket();
+            RequestBody requestBody;
+            long effectiveSize;
+            if (size >= 0) {
+                effectiveSize = size;
+                requestBody = RequestBody.fromInputStream(inputStream, size);
+            } else {
+                byte[] bytes = inputStream.readAllBytes();
+                effectiveSize = bytes.length;
+                requestBody = RequestBody.fromBytes(bytes);
+            }
+
             log.info(
                     "Uploading recording object to bucket={} key={} sizeBytes={} contentType={}",
-                    appProperties.storage().bucket(),
+                    bucket,
                     objectKey,
-                    size,
+                    effectiveSize,
                     contentType
             );
-            internalMinioClient.putObject(
-                    PutObjectArgs.builder()
-                            .bucket(appProperties.storage().bucket())
-                            .object(objectKey)
-                            .stream(inputStream, size, -1)
+            s3Client.putObject(
+                    PutObjectRequest.builder()
+                            .bucket(bucket)
+                            .key(objectKey)
                             .contentType(contentType)
-                            .build()
+                            .contentLength(effectiveSize)
+                            .build(),
+                    requestBody
             );
             log.info(
                     "Uploaded recording object to bucket={} key={}",
-                    appProperties.storage().bucket(),
+                    bucket,
                     objectKey
             );
         } catch (Exception exception) {
             log.error(
                     "Failed to upload recording object to bucket={} key={}",
-                    appProperties.storage().bucket(),
+                    bucket,
                     objectKey,
                     exception
             );
@@ -85,35 +103,40 @@ public class ObjectStorageService {
 
     public boolean exists(String objectKey) {
         try {
-            internalMinioClient.statObject(
-                    StatObjectArgs.builder()
+            s3Client.headObject(
+                    HeadObjectRequest.builder()
                             .bucket(appProperties.storage().bucket())
-                            .object(objectKey)
-                            .build());
+                            .key(objectKey)
+                            .build()
+            );
             return true;
+        } catch (NoSuchKeyException exception) {
+            return false;
         } catch (Exception exception) {
             return false;
         }
     }
 
     public String presignedDownloadUrl(String objectKey, int expirySeconds) {
+        String bucket = appProperties.storage().bucket();
         try {
             log.info(
                     "Generating download URL via public storage endpoint={} bucket={} key={} expirySeconds={} region={}",
                     appProperties.storage().publicUrl(),
-                    appProperties.storage().bucket(),
+                    bucket,
                     objectKey,
                     expirySeconds,
                     appProperties.storage().region()
             );
-            String playbackUrl = publicMinioClient.getPresignedObjectUrl(
-                    GetPresignedObjectUrlArgs.builder()
-                            .method(Method.GET)
-                            .bucket(appProperties.storage().bucket())
-                            .object(objectKey)
-                            .expiry(expirySeconds)
-                            .build()
-            );
+            GetObjectRequest getObjectRequest = GetObjectRequest.builder()
+                    .bucket(bucket)
+                    .key(objectKey)
+                    .build();
+            GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
+                    .signatureDuration(Duration.ofSeconds(expirySeconds))
+                    .getObjectRequest(getObjectRequest)
+                    .build();
+            String playbackUrl = s3Presigner.presignGetObject(presignRequest).url().toString();
             log.info(
                     "Generated download URL for recording key={} expirySeconds={}",
                     objectKey,
@@ -124,7 +147,7 @@ public class ObjectStorageService {
             log.error(
                     "Failed to generate download URL for endpoint={} bucket={} key={} region={}",
                     appProperties.storage().publicUrl(),
-                    appProperties.storage().bucket(),
+                    bucket,
                     objectKey,
                     appProperties.storage().region(),
                     exception
@@ -134,22 +157,23 @@ public class ObjectStorageService {
     }
 
     public InputStream download(String objectKey) {
+        String bucket = appProperties.storage().bucket();
         try {
             log.info(
                     "Downloading recording object from bucket={} key={}",
-                    appProperties.storage().bucket(),
+                    bucket,
                     objectKey
             );
-            return internalMinioClient.getObject(
-                    GetObjectArgs.builder()
-                            .bucket(appProperties.storage().bucket())
-                            .object(objectKey)
+            return s3Client.getObject(
+                    GetObjectRequest.builder()
+                            .bucket(bucket)
+                            .key(objectKey)
                             .build()
             );
         } catch (Exception exception) {
             log.error(
                     "Failed to download recording object from bucket={} key={}",
-                    appProperties.storage().bucket(),
+                    bucket,
                     objectKey,
                     exception
             );
@@ -158,27 +182,28 @@ public class ObjectStorageService {
     }
 
     public void delete(String objectKey) {
+        String bucket = appProperties.storage().bucket();
         try {
             log.info(
                     "Deleting recording object from bucket={} key={}",
-                    appProperties.storage().bucket(),
+                    bucket,
                     objectKey
             );
-            internalMinioClient.removeObject(
-                    RemoveObjectArgs.builder()
-                            .bucket(appProperties.storage().bucket())
-                            .object(objectKey)
+            s3Client.deleteObject(
+                    DeleteObjectRequest.builder()
+                            .bucket(bucket)
+                            .key(objectKey)
                             .build()
             );
             log.info(
                     "Deleted recording object from bucket={} key={}",
-                    appProperties.storage().bucket(),
+                    bucket,
                     objectKey
             );
         } catch (Exception exception) {
             log.error(
                     "Failed to delete recording object from bucket={} key={}",
-                    appProperties.storage().bucket(),
+                    bucket,
                     objectKey,
                     exception
             );
@@ -186,20 +211,28 @@ public class ObjectStorageService {
         }
     }
 
-    private void ensureBucket() throws Exception {
-        boolean exists = internalMinioClient.bucketExists(
-                BucketExistsArgs.builder()
-                        .bucket(appProperties.storage().bucket())
-                        .build()
-        );
-        if (!exists) {
-            log.info("Recording bucket {} not found. Creating it now.", appProperties.storage().bucket());
-            internalMinioClient.makeBucket(
-                    MakeBucketArgs.builder()
-                            .bucket(appProperties.storage().bucket())
-                            .build()
-            );
-            log.info("Created recording bucket {}", appProperties.storage().bucket());
+    private void ensureBucket() {
+        String bucket = appProperties.storage().bucket();
+        try {
+            s3Client.headBucket(HeadBucketRequest.builder().bucket(bucket).build());
+        } catch (NoSuchBucketException exception) {
+            createBucket(bucket);
+        } catch (S3Exception exception) {
+            if (exception.statusCode() == 404) {
+                createBucket(bucket);
+            } else {
+                throw exception;
+            }
+        }
+    }
+
+    private void createBucket(String bucket) {
+        log.info("Recording bucket {} not found. Creating it now.", bucket);
+        try {
+            s3Client.createBucket(CreateBucketRequest.builder().bucket(bucket).build());
+            log.info("Created recording bucket {}", bucket);
+        } catch (BucketAlreadyOwnedByYouException | BucketAlreadyExistsException ignored) {
+            log.info("Recording bucket {} already exists.", bucket);
         }
     }
 }
