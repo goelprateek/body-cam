@@ -49,6 +49,7 @@ android {
             dimension = "environment"
             applicationIdSuffix = ".dev"
             manifestPlaceholders["appName"] = "BodyCam Dev"
+            buildConfigField("boolean", "KIOSK_MODE_ENABLED", "false")
             buildConfigField(
                 "String",
                 "DEFAULT_BACKEND_URL",
@@ -61,6 +62,7 @@ android {
             dimension = "environment"
             applicationIdSuffix = ".staging"
             manifestPlaceholders["appName"] = "BodyCam Staging"
+            buildConfigField("boolean", "KIOSK_MODE_ENABLED", "false")
             buildConfigField(
                 "String",
                 "DEFAULT_BACKEND_URL",
@@ -72,6 +74,7 @@ android {
             val props = loadEnvironmentProperties(env)
             dimension = "environment"
             manifestPlaceholders["appName"] = "BodyCam"
+            buildConfigField("boolean", "KIOSK_MODE_ENABLED", "true")
             buildConfigField(
                 "String",
                 "DEFAULT_BACKEND_URL",
@@ -99,6 +102,7 @@ android {
         release {
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -126,6 +130,7 @@ android {
 }
 
 dependencies {
+    compileOnly(project(":mcs8-stubs"))
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.0")

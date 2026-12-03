@@ -98,7 +98,7 @@ class LiveCaptureManager(
     private val operationMutex = Mutex()
     private val workManager = WorkManager.getInstance(appContext)
     private val _state = MutableStateFlow(CaptureRuntimeState())
-    private val hardwareManager = DeviceHardwareManager(appContext)
+    private val hardwareManager = DeviceHardwareManager.getInstance(appContext)
     private val liveKitFrameBacklog = ArrayDeque<Bitmap>()
     @Volatile
     private var activeSegmentFilePath: String? = null

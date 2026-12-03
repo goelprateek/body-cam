@@ -13,6 +13,12 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
+import com.kriyanshtech.bodycam.hardware.DeviceHardwareManager
+import com.kriyanshtech.bodycam.hardware.HardwareButtonEvent
+import com.kriyanshtech.bodycam.hardware.HardwareEventBus
+import com.kriyanshtech.bodycam.kiosk.KioskManager
+import kotlinx.coroutines.launch
 
 class CaptureService : LifecycleService() {
 
@@ -21,6 +27,8 @@ class CaptureService : LifecycleService() {
         private set
     @Volatile
     private var lastStartError: String? = null
+    @Volatile
+    private var hadForegroundSession = false
 
     inner class LocalBinder : Binder() {
         fun getService(): CaptureService = this@CaptureService
@@ -43,9 +51,30 @@ class CaptureService : LifecycleService() {
             }
         }
         createNotificationChannel()
+        lifecycleScope.launch {
+            HardwareEventBus.events.collect { event ->
+                if (event is HardwareButtonEvent.Shutdown) {
+                    Log.i("CaptureService", "System shutdown broadcast received; finalizing active capture")
+                    stopCaptureGracefully()
+                    val hardwareManager = DeviceHardwareManager.getInstance(applicationContext)
+                    hardwareManager.turnOffAllPeripherals()
+                    if (!KioskManager.isKioskEnforced(applicationContext, hardwareManager)) {
+                        hardwareManager.setKioskMode(false)
+                    }
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
+        if (hadForegroundSession) {
+            val hardwareManager = DeviceHardwareManager.getInstance(applicationContext)
+            hardwareManager.turnOffAllPeripherals()
+            if (!KioskManager.isKioskEnforced(applicationContext, hardwareManager)) {
+                hardwareManager.setKioskMode(false)
+            }
+            hadForegroundSession = false
+        }
         captureManager?.release()
         captureManager = null
         super.onDestroy()
@@ -65,6 +94,7 @@ class CaptureService : LifecycleService() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            hadForegroundSession = true
             lastStartError = null
             START_STICKY
         } catch (exception: Exception) {
