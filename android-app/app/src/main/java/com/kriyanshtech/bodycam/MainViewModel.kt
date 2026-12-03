@@ -22,6 +22,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import retrofit2.HttpException
+import com.kriyanshtech.bodycam.capture.CameraCapabilityProbe
+import com.kriyanshtech.bodycam.capture.DeviceCameraCapabilities
+import com.kriyanshtech.bodycam.capture.LightingScenario
 import com.kriyanshtech.bodycam.hardware.DeviceHardwareManager
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -43,6 +46,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             backendUrl = session.backendUrl,
             username = session.username,
             user = session.toUser(),
+            oemHardwareAvailable = hardwareManager.isHardwareAvailable(),
             syncStatus = if (session.toUser() != null) "Ready to start session" else "Waiting for login"
         )
     )
@@ -57,13 +61,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             previewView?.let { preview ->
                 boundService.captureManager?.bindPreview(preview)
             }
+            boundService.captureManager?.let { manager ->
+                manager.syncHardwareState(
+                    nightVisionActive = hardwareManager.nightVisionActive.value,
+                    oemTorchActive = hardwareManager.torchActive.value
+                )
+                if (!manager.state.value.isStreaming && !manager.state.value.isCapturing) {
+                    manager.setLowLightEnabled(_uiState.value.lowLightRequested)
+                    manager.setLightingScenario(_uiState.value.lightingScenario)
+                }
+                viewModelScope.launch {
+                    manager.refreshStandbyCapabilities()
+                }
+            }
 
             stateCollectionJob?.cancel()
             stateCollectionJob = viewModelScope.launch {
                 boundService.captureManager?.state?.collectLatest { runtime ->
                     val referenceSummary = _uiState.value.referenceNumber.trim()
+                    val effectiveTorchActive = if (hardwareManager.isHardwareAvailable()) {
+                        _uiState.value.torchActive
+                    } else {
+                        runtime.cameraXTorchActive
+                    }
                     _uiState.value = _uiState.value.copy(
                         isStreaming = runtime.isStreaming,
+                        isCapturing = runtime.isCapturing,
+                        sessionStartedAtElapsedMs = runtime.sessionStartedAtElapsedMs,
                         streamStatus = runtime.streamStatus,
                         syncStatus = runtime.syncStatus,
                         liveProfileSummary = runtime.liveProfileSummary,
@@ -72,6 +96,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         queuedUploadCount = runtime.queuedUploadCount,
                         uploadingUploadCount = runtime.uploadingUploadCount,
                         message = runtime.lastError ?: _uiState.value.message,
+                        lowLightRequested = runtime.lowLightRequested,
+                        lowLightStatusSummary = runtime.lowLightStatusSummary,
+                        lowLightFallbackReason = runtime.lowLightFallbackReason,
+                        lightingScenario = runtime.lightingScenario,
+                        deviceCapabilities = runtime.deviceCapabilities ?: _uiState.value.deviceCapabilities,
+                        torchActive = effectiveTorchActive,
                         usingFrontCamera = runtime.usingFrontCamera,
                         canFlipCamera = runtime.canFlipCamera,
                         cameraSwitchInFlight = runtime.cameraSwitchInFlight,
@@ -85,8 +115,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         } ?: "",
                         activeSessionId = runtime.sessionId
                     )
-                    hardwareManager.setPilotLamp(runtime.isStreaming)
-                    hardwareManager.setKioskMode(runtime.isStreaming)
+                    val sessionActive = runtime.isStreaming || runtime.isCapturing
+                    hardwareManager.setPilotLamp(sessionActive)
+                    hardwareManager.setKioskMode(sessionActive)
 
                 }
             }
@@ -126,7 +157,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             hardwareManager.torchActive.collect { active ->
-                _uiState.value = _uiState.value.copy(torchActive = active)
+                if (hardwareManager.isHardwareAvailable()) {
+                    _uiState.value = _uiState.value.copy(torchActive = active)
+                }
             }
         }
     }
@@ -145,11 +178,94 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value = _uiState.value.copy(highQualityMode = highQuality)
     }
 
-    fun toggleLaser(): Boolean = hardwareManager.toggleLaser()
-    fun toggleNightVision(): Boolean = hardwareManager.toggleNightVision()
-    fun toggleStrobe(): Boolean = hardwareManager.toggleStrobe()
-    fun toggleTorch(): Boolean = hardwareManager.toggleTorch()
+    fun setLowLightMode(enabled: Boolean) {
+        _uiState.value = _uiState.value.copy(lowLightRequested = enabled)
+        captureService?.captureManager?.setLowLightEnabled(enabled)
+    }
 
+    fun setLightingScenario(scenario: LightingScenario) {
+        _uiState.value = _uiState.value.copy(lightingScenario = scenario)
+        captureService?.captureManager?.setLightingScenario(scenario)
+    }
+
+    fun refreshDeviceBaseline() {
+        viewModelScope.launch {
+            refreshDeviceBaselineAndAwait()
+        }
+    }
+
+    suspend fun refreshDeviceBaselineAndAwait(): DeviceCameraCapabilities? {
+        val manager = captureService?.captureManager
+        if (manager != null) {
+            return manager.refreshStandbyCapabilities()
+        }
+        val probed = CameraCapabilityProbe.probeStandbyBackCamera(getApplication(), hardwareManager)
+        if (probed != null) {
+            _uiState.value = _uiState.value.copy(deviceCapabilities = probed)
+        }
+        return probed
+    }
+
+    fun toggleLaser(): Boolean {
+        if (!hardwareManager.isHardwareAvailable()) {
+            _uiState.value = _uiState.value.copy(message = "Laser requires MCS8 bodycam hardware")
+            return false
+        }
+        return hardwareManager.toggleLaser()
+    }
+
+    fun toggleNightVision(): Boolean {
+        if (!hardwareManager.isHardwareAvailable()) {
+            _uiState.value = _uiState.value.copy(message = "IR Night Vision requires MCS8 bodycam hardware")
+            return false
+        }
+        val result = hardwareManager.toggleNightVision()
+        captureService?.captureManager?.syncHardwareState(
+            nightVisionActive = hardwareManager.nightVisionActive.value,
+            oemTorchActive = hardwareManager.torchActive.value
+        )
+        return result
+    }
+
+    fun toggleStrobe(): Boolean {
+        if (!hardwareManager.isHardwareAvailable()) {
+            _uiState.value = _uiState.value.copy(message = "Strobe requires MCS8 bodycam hardware")
+            return false
+        }
+        return hardwareManager.toggleStrobe()
+    }
+
+    fun toggleTorch(): Boolean {
+        if (hardwareManager.isHardwareAvailable()) {
+            val result = hardwareManager.toggleTorch()
+            captureService?.captureManager?.syncHardwareState(
+                nightVisionActive = hardwareManager.nightVisionActive.value,
+                oemTorchActive = hardwareManager.torchActive.value
+            )
+            return result
+        }
+        val target = !_uiState.value.torchActive
+        val applied = captureService?.captureManager?.setCameraXTorch(target) == true
+        if (!applied) {
+            _uiState.value = _uiState.value.copy(
+                message = "Flashlight requires an active camera with flash on this device"
+            )
+        }
+        return applied
+    }
+
+    fun updateUsername(username: String) {
+        _uiState.value = _uiState.value.copy(username = username)
+    }
+
+    fun updatePassword(password: String) {
+        _uiState.value = _uiState.value.copy(password = password)
+    }
+
+
+    fun clearMessage() {
+        _uiState.value = _uiState.value.copy(message = null)
+    }
 
     fun updateReferenceNumber(referenceNumber: String) {
         val error = if (referenceNumber.isBlank()) "Reference number is required" else null
@@ -186,7 +302,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startSession() {
-        if (_uiState.value.actionInFlight || _uiState.value.isStreaming) return
+        if (_uiState.value.actionInFlight || _uiState.value.isSessionActive) return
 
         val token = authToken ?: return
         val user = _uiState.value.user ?: return
@@ -200,7 +316,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        _uiState.value = _uiState.value.copy(actionInFlight = true, referenceError = null)
+        _uiState.value = _uiState.value.copy(actionInFlight = true, referenceError = null, message = null)
 
         viewModelScope.launch {
             try {
@@ -271,7 +387,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopSession() {
-        if (_uiState.value.actionInFlight || !_uiState.value.isStreaming) return
+        if (_uiState.value.actionInFlight || !_uiState.value.isSessionActive) return
         stopCaptureAndEndSession(clearAuthAfter = false)
     }
 
@@ -325,6 +441,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 actionInFlight = false,
                 user = if (clearAuthAfter) null else _uiState.value.user,
                 isStreaming = false,
+                isCapturing = false,
+                sessionStartedAtElapsedMs = null,
                 activeSessionId = null,
                 sessionSummary = "",
                 streamStatus = "Idle",
@@ -346,7 +464,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         withTimeout(20_000) {
             while (true) {
                 val runtime = manager.state.value
-                if (!runtime.isStreaming && runtime.sessionId == null) {
+                if (!runtime.isStreaming && !runtime.isCapturing && runtime.sessionId == null) {
                     return@withTimeout
                 }
                 delay(100)
@@ -387,6 +505,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             activeSessionId = null,
             sessionSummary = "",
             isStreaming = false,
+            isCapturing = false,
+            sessionStartedAtElapsedMs = null,
             streamStatus = "Idle",
             syncStatus = "Waiting for login",
             message = "Session expired. Please sign in again."

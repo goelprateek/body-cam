@@ -235,6 +235,22 @@
               <mat-icon>chevron_right</mat-icon>
             </button>
           </div>
+          @if (activeSegmentCaptureModeLabel(); as captureModeLabel) {
+            <div
+              class="meta-item"
+              [class]="activeSegmentCaptureModeClass()"
+              [matTooltip]="activeSegmentCaptureModeTooltip()"
+            >
+              <mat-icon>{{ activeSegmentCaptureModeIcon() }}</mat-icon>
+              <span>{{ captureModeLabel }}</span>
+            </div>
+          }
+          @if (activeSegmentLightingScenarioLabel(); as scenarioLabel) {
+            <div class="meta-item lighting-scenario-pill" matTooltip="W01 Field Lighting Scenario Tag">
+              <mat-icon>label</mat-icon>
+              <span>{{ scenarioLabel }}</span>
+            </div>
+          }
           
           <div class="spacer"></div>
 

@@ -1293,6 +1293,48 @@
   color: var(--brand);
 }
 
+.meta-item.capture-mode-low-light {
+  background: rgba(59, 130, 246, 0.12);
+  color: #1d4ed8;
+}
+
+.meta-item.capture-mode-low-light mat-icon {
+  color: #2563eb;
+}
+
+:host-context(.dark-theme) .meta-item.capture-mode-low-light {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+}
+
+.meta-item.capture-mode-ir {
+  background: rgba(139, 92, 246, 0.12);
+  color: #6d28d9;
+}
+
+.meta-item.capture-mode-ir mat-icon {
+  color: #7c3aed;
+}
+
+:host-context(.dark-theme) .meta-item.capture-mode-ir {
+  background: rgba(139, 92, 246, 0.22);
+  color: #c4b5fd;
+}
+
+.meta-item.lighting-scenario-pill {
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+}
+
+.meta-item.lighting-scenario-pill mat-icon {
+  color: #d97706;
+}
+
+:host-context(.dark-theme) .meta-item.lighting-scenario-pill {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+}
+
 .spacer {
   flex: 1 1 auto;
 }

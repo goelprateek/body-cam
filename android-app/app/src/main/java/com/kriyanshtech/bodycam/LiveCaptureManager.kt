@@ -7,13 +7,20 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.OrientationEventListener
 import android.view.Surface
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraControl
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -42,6 +49,12 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
+import com.kriyanshtech.bodycam.capture.CameraCapabilityProbe
+import com.kriyanshtech.bodycam.capture.DeviceCameraCapabilities
+import com.kriyanshtech.bodycam.capture.LightingScenario
+import com.kriyanshtech.bodycam.capture.LowLightPolicyResolver
+import com.kriyanshtech.bodycam.capture.LowLightResolution
+import com.kriyanshtech.bodycam.hardware.DeviceHardwareManager
 import io.livekit.android.LiveKit
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
@@ -61,6 +74,8 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -79,6 +94,7 @@ class LiveCaptureManager(
     private val operationMutex = Mutex()
     private val workManager = WorkManager.getInstance(appContext)
     private val _state = MutableStateFlow(CaptureRuntimeState())
+    private val hardwareManager = DeviceHardwareManager(appContext)
     private val pendingUploadIds = linkedSetOf<UUID>()
     private val uploadWorkStates = linkedMapOf<UUID, WorkInfo.State>()
     private val liveKitFrameBacklog = ArrayDeque<Bitmap>()
@@ -86,6 +102,7 @@ class LiveCaptureManager(
     private var previewView: PreviewView? = null
     private var room: Room? = null
     private var cameraProvider: ProcessCameraProvider? = null
+    private var boundCamera: Camera? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var previewUseCase: Preview? = null
     private var analysisUseCase: ImageAnalysis? = null
@@ -96,6 +113,16 @@ class LiveCaptureManager(
     private var isTrackStarted = false
     private var activeConfig: ActiveSessionConfig? = null
     private var currentHighQuality = false
+    private var lowLightRequested = false
+    private var boostRuntimeFailed = false
+    private var oemNightVisionActive = false
+    private var externalTorchActive = false
+    private var cameraXTorchActive = false
+    private var torchSource = "none"
+    private var lightingScenario = LightingScenario.UNSET
+    private var deviceCapabilities: DeviceCameraCapabilities? = null
+    private var activeLowLightResolution: LowLightResolution =
+        LowLightPolicyResolver.resolve(lowLightRequested = false, oemNightVisionActive = false, capabilities = null)
     private var currentCameraFacing = CameraFacing.BACK
     private var pendingCameraFacing: CameraFacing? = null
     private var isSwitchingCamera = false
@@ -157,6 +184,7 @@ class LiveCaptureManager(
     }
 
     fun release() {
+        unregisterThermalListener()
         stopImmediate()
         disableOrientationTracking()
         cameraExecutor.shutdown()
@@ -172,6 +200,7 @@ class LiveCaptureManager(
                 mainHandler.removeCallbacks(segmentStopper)
                 _state.value = _state.value.copy(
                     isStreaming = false,
+                    isCapturing = false,
                     streamStatus = "Stopping",
                     syncStatus = if (activeRecording != null) {
                         "Finalizing current segment"
@@ -212,14 +241,36 @@ class LiveCaptureManager(
         uploadWorkStates.clear()
         teardownCapturePipeline()
 
-        _state.value = CaptureRuntimeState(
+        _state.value = _state.value.copy(
             isStreaming = false,
+            isCapturing = false,
+            sessionStartedAtElapsedMs = null,
             streamStatus = "Stopped",
-            syncStatus = "Capture idle"
+            syncStatus = "Capture idle",
+            uploadQueueSummary = "Queue clear",
+            pendingUploadCount = 0,
+            queuedUploadCount = 0,
+            uploadingUploadCount = 0,
+            lastError = null,
+            usingFrontCamera = false,
+            canFlipCamera = false,
+            cameraSwitchInFlight = false,
+            thermalThrottling = false,
+            sessionId = null,
+            cameraXTorchActive = false
         )
     }
 
     private fun teardownCapturePipeline() {
+        if (cameraXTorchActive) {
+            runCatching { boundCamera?.cameraControl?.enableTorch(false) }
+        }
+        boundCamera = null
+        boostRuntimeFailed = false
+        cameraXTorchActive = false
+        if (torchSource == "camerax") {
+            torchSource = if (externalTorchActive) "oem" else "none"
+        }
         localVideoTrack?.stopCapture()
         localVideoTrack?.stop()
         localVideoTrack = null
@@ -250,6 +301,11 @@ class LiveCaptureManager(
         latestUpstreamKbps = null
         latestNetworkLabel = "unknown network"
         resetActiveSegmentTracking()
+        activeLowLightResolution = LowLightPolicyResolver.resolve(
+            lowLightRequested = lowLightRequested,
+            oemNightVisionActive = oemNightVisionActive,
+            capabilities = deviceCapabilities
+        )
     }
 
     fun start(config: ActiveSessionConfig, highQuality: Boolean = false) {
@@ -257,7 +313,7 @@ class LiveCaptureManager(
         
         captureScope.launch {
             operationMutex.withLock {
-                if (_state.value.isStreaming || stopRequested) return@withLock
+                if (_state.value.isStreaming || _state.value.isCapturing || stopRequested) return@withLock
                 
                 activeConfig = config
                 currentHighQuality = highQuality
@@ -271,10 +327,13 @@ class LiveCaptureManager(
                 resetActiveSegmentTracking()
                 
                 try {
-                    _state.value = CaptureRuntimeState(
+                    _state.value = _state.value.copy(
                         isStreaming = false,
+                        isCapturing = false,
+                        sessionStartedAtElapsedMs = sessionRecordingStartedAtMs,
                         streamStatus = "Starting",
                         syncStatus = "Initializing local camera...",
+                        lastError = null,
                         sessionId = config.sessionId
                     )
 
@@ -283,6 +342,8 @@ class LiveCaptureManager(
                     startSegmentRecording()
                     
                     _state.value = _state.value.copy(
+                        isCapturing = true,
+                        sessionStartedAtElapsedMs = sessionRecordingStartedAtMs,
                         syncStatus = "Local recording started; connecting to server..."
                     )
 
@@ -324,6 +385,8 @@ class LiveCaptureManager(
 
                     _state.value = _state.value.copy(
                         isStreaming = true,
+                        isCapturing = true,
+                        sessionStartedAtElapsedMs = sessionRecordingStartedAtMs,
                         streamStatus = "Live and publishing",
                         syncStatus = "Streaming + Local recording",
                         liveProfileSummary = liveStreamProfile.summary,
@@ -338,16 +401,23 @@ class LiveCaptureManager(
                     if (activeRecording != null) {
                         _state.value = _state.value.copy(
                             isStreaming = false,
-                            streamStatus = "Streaming Failed",
-                            syncStatus = "Recording Locally ONLY",
+                            isCapturing = true,
+                            sessionStartedAtElapsedMs = sessionRecordingStartedAtMs,
+                            canFlipCamera = hasAlternateCamera(),
+                            streamStatus = "Recording Locally (Offline)",
+                            syncStatus = "LiveKit unavailable; saving 10s segments locally",
                             lastError = exception.message ?: "Network or LiveKit failure"
                         )
                     } else {
                         stopImmediateInternal()
-                        _state.value = CaptureRuntimeState(
+                        _state.value = _state.value.copy(
+                            isStreaming = false,
+                            isCapturing = false,
+                            sessionStartedAtElapsedMs = null,
                             streamStatus = "Failed",
                             syncStatus = "Capture stopped",
-                            lastError = exception.message ?: "Unknown start failure"
+                            lastError = exception.message ?: "Unknown start failure",
+                            sessionId = null
                         )
                     }
                 }
@@ -356,7 +426,7 @@ class LiveCaptureManager(
     }
 
     fun flipCamera() {
-        if (!_state.value.isStreaming || isSwitchingCamera) {
+        if ((!_state.value.isStreaming && !_state.value.isCapturing) || isSwitchingCamera) {
             return
         }
         val targetFacing = alternateCameraFacing() ?: run {
@@ -378,7 +448,7 @@ class LiveCaptureManager(
     }
 
     private var lastThermalStatus: Int = -1
-    private var thermalListener: ((Int) -> Unit)? = null
+    private var thermalListener: android.os.PowerManager.OnThermalStatusChangedListener? = null
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallbackRegistered = false
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -411,8 +481,8 @@ class LiveCaptureManager(
         // Monitor thermal state if available (API 29+)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-            if (thermalListener == null) {
-                val listener: (Int) -> Unit = { status ->
+            if (thermalListener == null && powerManager != null) {
+                val listener = android.os.PowerManager.OnThermalStatusChangedListener { status ->
                     if (status != lastThermalStatus) {
                         lastThermalStatus = status
                         val statusName = when (status) {
@@ -437,7 +507,7 @@ class LiveCaptureManager(
                     }
                 }
                 thermalListener = listener
-                powerManager?.addThermalStatusListener(ContextCompat.getMainExecutor(appContext), listener)
+                powerManager.addThermalStatusListener(ContextCompat.getMainExecutor(appContext), listener)
             }
         }
 
@@ -532,7 +602,7 @@ class LiveCaptureManager(
 
         try {
             provider.unbindAll()
-            provider.bindToLifecycle(
+            boundCamera = provider.bindToLifecycle(
                 owner,
                 cameraSelector,
                 useCaseGroup
@@ -546,7 +616,7 @@ class LiveCaptureManager(
                     .addUseCase(capture)
                     .build()
                 provider.unbindAll()
-                provider.bindToLifecycle(
+                boundCamera = provider.bindToLifecycle(
                     owner,
                     cameraSelector,
                     fallbackGroup
@@ -558,6 +628,7 @@ class LiveCaptureManager(
                     syncStatus = "Recording only"
                 )
             } catch (e2: Exception) {
+                boundCamera = null
                 android.util.Log.e("LiveCaptureManager", "Fatal: Failed to bind even basic recording", e2)
                 throw e2
             }
@@ -565,10 +636,178 @@ class LiveCaptureManager(
 
         currentCameraFacing = resolvedFacing(provider, preferredFacing)
         pendingCameraFacing = null
+        val resolvedFacingName = if (currentCameraFacing == CameraFacing.FRONT) "FRONT" else "BACK"
+        boundCamera?.let { camera ->
+            deviceCapabilities = CameraCapabilityProbe.probeFromCameraInfo(
+                cameraInfo = camera.cameraInfo,
+                cameraFacing = resolvedFacingName,
+                hardwareManager = hardwareManager
+            )
+            if (cameraXTorchActive) {
+                if (camera.cameraInfo.hasFlashUnit()) {
+                    runCatching { camera.cameraControl.enableTorch(true) }
+                } else {
+                    cameraXTorchActive = false
+                    torchSource = if (externalTorchActive) "oem" else "none"
+                }
+            }
+        }
+        boostRuntimeFailed = false
+        applyLowLightSettingsToBoundCamera("camera bind")
         _state.value = _state.value.copy(
             liveProfileSummary = liveStreamProfile.summary,
             usingFrontCamera = currentCameraFacing == CameraFacing.FRONT,
-            canFlipCamera = hasAlternateCamera(provider)
+            canFlipCamera = hasAlternateCamera(provider),
+            cameraXTorchActive = cameraXTorchActive,
+            deviceCapabilities = deviceCapabilities
+        )
+    }
+
+    fun setLowLightEnabled(enabled: Boolean) {
+        lowLightRequested = enabled
+        boostRuntimeFailed = false
+        applyLowLightSettingsToBoundCamera("user toggle")
+    }
+
+    fun setLightingScenario(scenario: LightingScenario) {
+        lightingScenario = scenario
+        _state.value = _state.value.copy(lightingScenario = scenario)
+    }
+
+    fun syncHardwareState(nightVisionActive: Boolean, oemTorchActive: Boolean) {
+        val nvChanged = oemNightVisionActive != nightVisionActive
+        oemNightVisionActive = nightVisionActive
+        externalTorchActive = oemTorchActive
+        if (oemTorchActive) {
+            torchSource = "oem"
+        } else if (!cameraXTorchActive) {
+            torchSource = "none"
+        }
+        if (nvChanged) {
+            applyLowLightSettingsToBoundCamera("oem ir toggle")
+        }
+    }
+
+    fun setCameraXTorch(enabled: Boolean): Boolean {
+        val camera = boundCamera ?: return false
+        if (!camera.cameraInfo.hasFlashUnit()) {
+            return false
+        }
+        return runCatching {
+            camera.cameraControl.enableTorch(enabled)
+            cameraXTorchActive = enabled
+            torchSource = when {
+                enabled -> "camerax"
+                externalTorchActive -> "oem"
+                else -> "none"
+            }
+            _state.value = _state.value.copy(cameraXTorchActive = enabled)
+            true
+        }.getOrElse { error ->
+            android.util.Log.w("LiveCaptureManager", "CameraX torch toggle failed: ${error.message}")
+            false
+        }
+    }
+
+    suspend fun refreshStandbyCapabilities(): DeviceCameraCapabilities? {
+        val probed = boundCamera?.let { camera ->
+            val facingName = if (currentCameraFacing == CameraFacing.FRONT) "FRONT" else "BACK"
+            CameraCapabilityProbe.probeFromCameraInfo(camera.cameraInfo, facingName, hardwareManager)
+        } ?: CameraCapabilityProbe.probeStandbyBackCamera(appContext, hardwareManager)
+        if (probed != null) {
+            deviceCapabilities = probed
+            applyLowLightSettingsToBoundCamera("capability probe")
+        }
+        return probed
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun applyLowLightSettingsToBoundCamera(reason: String) {
+        val resolution = LowLightPolicyResolver.resolve(
+            lowLightRequested = lowLightRequested,
+            oemNightVisionActive = oemNightVisionActive,
+            capabilities = deviceCapabilities,
+            boostRuntimeFailed = boostRuntimeFailed
+        )
+        activeLowLightResolution = resolution
+
+        val camera = boundCamera
+        if (camera != null) {
+            val targetAeMode = if (
+                resolution.useCamera2LowLightBoost &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM
+            ) {
+                CaptureRequest.CONTROL_AE_MODE_ON_LOW_LIGHT_BOOST_BRIGHTNESS_PRIORITY
+            } else {
+                CaptureRequest.CONTROL_AE_MODE_ON
+            }
+
+            runCatching {
+                val options = CaptureRequestOptions.Builder()
+                    .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, targetAeMode)
+                    .build()
+                val future = Camera2CameraControl.from(camera.cameraControl).setCaptureRequestOptions(options)
+                future.addListener(
+                    {
+                        try {
+                            future.get()
+                        } catch (error: Exception) {
+                            val cause = (error as? ExecutionException)?.cause ?: error
+                            if (
+                                error is CancellationException ||
+                                cause is CancellationException ||
+                                cause is CameraControl.OperationCanceledException ||
+                                boundCamera !== camera
+                            ) {
+                                android.util.Log.d(
+                                    "LiveCaptureManager",
+                                    "Camera2 AE update cancelled during $reason"
+                                )
+                                return@addListener
+                            }
+                            android.util.Log.w(
+                                "LiveCaptureManager",
+                                "Camera2 AE mode=$targetAeMode failed during $reason: ${cause.message}"
+                            )
+                            if (resolution.useCamera2LowLightBoost && !boostRuntimeFailed) {
+                                boostRuntimeFailed = true
+                                applyLowLightSettingsToBoundCamera("boost runtime fallback")
+                            }
+                        }
+                    },
+                    ContextCompat.getMainExecutor(appContext)
+                )
+            }.onFailure { error ->
+                android.util.Log.w("LiveCaptureManager", "Unable to apply Camera2 low-light options: ${error.message}")
+                if (resolution.useCamera2LowLightBoost && !boostRuntimeFailed) {
+                    boostRuntimeFailed = true
+                    applyLowLightSettingsToBoundCamera("boost runtime fallback")
+                    return
+                }
+            }
+
+            if (camera.cameraInfo.exposureState.isExposureCompensationSupported) {
+                runCatching {
+                    camera.cameraControl.setExposureCompensationIndex(resolution.targetExposureIndex)
+                }.onFailure { error ->
+                    android.util.Log.w("LiveCaptureManager", "Exposure compensation update failed: ${error.message}")
+                }
+            }
+        }
+
+        android.util.Log.i(
+            "LiveCaptureManager",
+            "Low-light policy applied ($reason): mode=${resolution.effectiveMode.wireValue} strategy=${resolution.strategy.wireValue} ev=${resolution.targetExposureIndex} fallback=${resolution.fallbackReason ?: "none"}"
+        )
+
+        _state.value = _state.value.copy(
+            lowLightRequested = lowLightRequested,
+            lowLightModeLabel = resolution.effectiveMode.label,
+            lowLightStrategyLabel = resolution.strategy.label,
+            lowLightStatusSummary = resolution.statusSummary,
+            lowLightFallbackReason = resolution.fallbackReason,
+            lightingScenario = lightingScenario,
+            deviceCapabilities = deviceCapabilities
         )
     }
 
@@ -592,7 +831,7 @@ class LiveCaptureManager(
                         room = null
                         videoCapturer = null
                         _state.value = _state.value.copy(
-                            isStreaming = _state.value.isStreaming,
+                            isStreaming = false,
                             streamStatus = "Disconnected",
                             syncStatus = event.error?.message ?: "Room disconnected; local recording continues"
                         )
@@ -708,7 +947,7 @@ class LiveCaptureManager(
                     switchCameraAndResume(pendingCameraFacing!!)
                 } else if (shouldRebindForProfile) {
                     rebindCapturePipelineForLiveProfile()
-                } else if (_state.value.isStreaming) {
+                } else if ((_state.value.isStreaming || _state.value.isCapturing) && !stopRequested && activeConfig != null) {
                     startSegmentRecording()
                 } else if (stopRequested) {
                     teardownCapturePipeline()
@@ -733,6 +972,16 @@ class LiveCaptureManager(
         sessionElapsedEndMs: Long
     ) {
         val clipFacing = if (currentCameraFacing == CameraFacing.FRONT) "FRONT" else "BACK"
+        val captureTelemetryJson = LowLightPolicyResolver.buildCaptureTelemetryJson(
+            resolution = activeLowLightResolution,
+            lowLightRequested = lowLightRequested,
+            capabilities = deviceCapabilities,
+            torchActive = cameraXTorchActive || externalTorchActive,
+            torchSource = torchSource,
+            nightVisionActive = oemNightVisionActive,
+            photosensitiveLevel = hardwareManager.getPhotosensitiveLevel(),
+            lightingScenario = lightingScenario
+        )
         android.util.Log.i(
             "LiveCaptureManager",
             "Queueing segment upload sessionId=${config.sessionId} sequence=$segmentSequence durationSeconds=$durationSeconds sessionElapsedStartMs=$sessionElapsedStartMs sessionElapsedEndMs=$sessionElapsedEndMs file=${file.name}"
@@ -751,6 +1000,7 @@ class LiveCaptureManager(
             .putLong(UploadRecordingWorker.KEY_SESSION_ELAPSED_START_MS, sessionElapsedStartMs)
             .putLong(UploadRecordingWorker.KEY_SESSION_ELAPSED_END_MS, sessionElapsedEndMs)
             .putBoolean(UploadRecordingWorker.KEY_HIGH_QUALITY, currentHighQuality)
+            .putString(UploadRecordingWorker.KEY_CAPTURE_TELEMETRY_JSON, captureTelemetryJson)
             .build()
 
         val request = OneTimeWorkRequestBuilder<UploadRecordingWorker>()
@@ -823,6 +1073,8 @@ class LiveCaptureManager(
         stopRequested = false
         _state.value = _state.value.copy(
             isStreaming = false,
+            isCapturing = false,
+            sessionStartedAtElapsedMs = null,
             streamStatus = "Stopped",
             syncStatus = if (pendingUploadIds.isEmpty()) {
                 "Capture stopped"
@@ -933,7 +1185,7 @@ class LiveCaptureManager(
                 if (
                     segmentRestartPendingForRotation ||
                     activeRecording == null ||
-                    !_state.value.isStreaming ||
+                    (!_state.value.isStreaming && !_state.value.isCapturing) ||
                     stopRequested ||
                     pendingCameraFacing != null ||
                     isSwitchingCamera
@@ -1007,7 +1259,7 @@ class LiveCaptureManager(
     private fun switchCameraAndResume(targetFacing: CameraFacing) {
         val preview = previewView ?: return
         
-        if (!_state.value.isStreaming) {
+        if ((!_state.value.isStreaming && !_state.value.isCapturing) || stopRequested) {
             isSwitchingCamera = false
             pendingCameraFacing = null
             return
@@ -1023,7 +1275,7 @@ class LiveCaptureManager(
                     cameraSwitchInFlight = false,
                     syncStatus = "Switched camera; continuing same session ${activeConfig?.sessionId?.take(8) ?: ""}"
                 )
-                if (_state.value.isStreaming) {
+                if ((_state.value.isStreaming || _state.value.isCapturing) && !stopRequested) {
                     startSegmentRecording()
                 }
             }.onFailure { exception ->
@@ -1034,7 +1286,7 @@ class LiveCaptureManager(
                     syncStatus = "Camera switch failed",
                     lastError = exception.message ?: "Unable to switch camera"
                 )
-                if (_state.value.isStreaming && activeRecording == null) {
+                if ((_state.value.isStreaming || _state.value.isCapturing) && !stopRequested && activeRecording == null) {
                     startSegmentRecording()
                 }
             }
@@ -1116,6 +1368,20 @@ class LiveCaptureManager(
         refreshNetworkState()
     }
 
+    private fun unregisterThermalListener() {
+        val listener = thermalListener ?: return
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            runCatching {
+                powerManager?.removeThermalStatusListener(listener)
+            }.onFailure {
+                android.util.Log.w("LiveCaptureManager", "Unable to unregister thermal listener", it)
+            }
+        }
+        thermalListener = null
+        lastThermalStatus = -1
+    }
+
     private fun unregisterAdaptiveCallbacks() {
         if (networkCallbackRegistered) {
             runCatching {
@@ -1183,7 +1449,7 @@ class LiveCaptureManager(
                 if (
                     profileRebindPending ||
                     activeRecording == null ||
-                    !_state.value.isStreaming ||
+                    (!_state.value.isStreaming && !_state.value.isCapturing) ||
                     stopRequested ||
                     pendingCameraFacing != null ||
                     isSwitchingCamera
@@ -1217,7 +1483,7 @@ class LiveCaptureManager(
                     syncStatus = "Live profile adapted",
                     liveProfileSummary = liveStreamProfile.summary
                 )
-                if (_state.value.isStreaming) {
+                if ((_state.value.isStreaming || _state.value.isCapturing) && !stopRequested) {
                     startSegmentRecording()
                 }
             }.onFailure { exception ->
@@ -1229,7 +1495,7 @@ class LiveCaptureManager(
                     lastError = exception.message ?: "Unable to adapt live profile",
                     liveProfileSummary = liveStreamProfile.summary
                 )
-                if (_state.value.isStreaming && activeRecording == null) {
+                if ((_state.value.isStreaming || _state.value.isCapturing) && !stopRequested && activeRecording == null) {
                     startSegmentRecording()
                 }
             }

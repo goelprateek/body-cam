@@ -27,5 +27,10 @@
 -keep class com.kriyanshtech.bodycam.** { *; }
 -keepnames class com.kriyanshtech.bodycam.** { *; }
 
+# OEM Bodycam MDM framework bindings & Camera2Interop
+-keep class mcs8.mdm.** { *; }
+-dontwarn mcs8.mdm.**
+-keep class androidx.camera.camera2.interop.** { *; }
+
 # AndroidX Lifecycle
 -keep class androidx.lifecycle.** { *; }

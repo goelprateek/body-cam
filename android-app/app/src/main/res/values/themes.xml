@@ -9,8 +9,10 @@
         <item name="colorSurfaceVariant">@color/card_background_soft</item>
         <item name="colorOutline">@color/surface_stroke</item>
         <item name="android:windowBackground">@color/screen_background</item>
-        <item name="android:statusBarColor" tools:targetApi="l">@color/screen_background</item>
+        <item name="android:statusBarColor">@color/screen_background</item>
         <item name="android:navigationBarColor">@color/screen_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="o_mr1">true</item>
         <item name="materialCardViewStyle">@style/Widget.BodyCam.Card</item>
         <item name="materialButtonStyle">@style/Widget.BodyCam.Button</item>
         <item name="textInputStyle">@style/Widget.BodyCam.TextInputLayout</item>
@@ -20,36 +22,76 @@
         <item name="cardBackgroundColor">@color/card_background</item>
         <item name="strokeColor">@color/surface_stroke</item>
         <item name="strokeWidth">1dp</item>
-        <item name="cardCornerRadius">20dp</item>
+        <item name="cardCornerRadius">16dp</item>
         <item name="cardElevation">0dp</item>
     </style>
 
     <style name="Widget.BodyCam.Button" parent="Widget.Material3.Button">
         <item name="backgroundTint">@color/brand_primary</item>
         <item name="android:textColor">@color/text_inverse</item>
-        <item name="cornerRadius">12dp</item>
-        <item name="android:minHeight">52dp</item>
+        <item name="cornerRadius">10dp</item>
+        <item name="android:minHeight">50dp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="iconTint">@color/text_inverse</item>
+    </style>
+
+    <style name="Widget.BodyCam.DangerButton" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/danger</item>
+        <item name="android:textColor">@color/text_inverse</item>
+        <item name="cornerRadius">10dp</item>
+        <item name="android:minHeight">50dp</item>
+        <item name="android:textStyle">bold</item>
         <item name="iconTint">@color/text_inverse</item>
     </style>
 
     <style name="Widget.BodyCam.OutlinedButton" parent="Widget.Material3.Button.OutlinedButton">
         <item name="strokeColor">@color/surface_stroke</item>
         <item name="android:textColor">@color/text_primary</item>
+        <item name="cornerRadius">10dp</item>
+        <item name="android:minHeight">50dp</item>
+    </style>
+
+    <style name="Widget.BodyCam.HardwareTileButton" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="strokeColor">@color/surface_stroke</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="backgroundTint">@color/card_background_soft</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="iconTint">@color/text_primary</item>
+        <item name="iconSize">18dp</item>
+        <item name="iconPadding">8dp</item>
+        <item name="iconGravity">textStart</item>
         <item name="cornerRadius">12dp</item>
-        <item name="android:minHeight">52dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:maxLines">1</item>
     </style>
 
     <style name="Widget.BodyCam.TextButton" parent="Widget.Material3.Button.TextButton">
         <item name="android:textColor">@color/brand_primary_dark</item>
+        <item name="iconTint">@color/brand_primary_dark</item>
     </style>
 
     <style name="Widget.BodyCam.TextInputLayout" parent="Widget.Material3.TextInputLayout.OutlinedBox">
         <item name="boxStrokeColor">@color/surface_stroke</item>
         <item name="boxStrokeWidthFocused">2dp</item>
-        <item name="boxCornerRadiusTopStart">16dp</item>
-        <item name="boxCornerRadiusTopEnd">16dp</item>
-        <item name="boxCornerRadiusBottomStart">16dp</item>
-        <item name="boxCornerRadiusBottomEnd">16dp</item>
+        <item name="boxCornerRadiusTopStart">12dp</item>
+        <item name="boxCornerRadiusTopEnd">12dp</item>
+        <item name="boxCornerRadiusBottomStart">12dp</item>
+        <item name="boxCornerRadiusBottomEnd">12dp</item>
         <item name="hintTextColor">@color/text_muted</item>
+    </style>
+
+    <style name="Widget.BodyCam.ScenarioChip" parent="Widget.Material3.Chip.Filter">
+        <item name="chipBackgroundColor">@color/chip_scenario_bg</item>
+        <item name="android:textColor">@color/chip_scenario_text</item>
+        <item name="chipStrokeColor">@color/surface_stroke</item>
+        <item name="chipStrokeWidth">1dp</item>
+        <item name="checkedIconVisible">false</item>
+        <item name="chipCornerRadius">10dp</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
     </style>
 </resources>

@@ -1,11 +1,16 @@
 package com.kriyanshtech.bodycam
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
 import android.view.animation.AlphaAnimation
@@ -20,10 +25,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.kriyanshtech.bodycam.capture.LightingScenario
 import com.kriyanshtech.bodycam.databinding.ActivityMainBinding
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.kriyanshtech.bodycam.hardware.DeviceButtonReceiver
 import com.kriyanshtech.bodycam.remote.RemoteTriggerReceiver
@@ -38,6 +48,9 @@ class MainActivity : ComponentActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
+        if (grants[Manifest.permission.CAMERA] == true) {
+            viewModel.refreshDeviceBaseline()
+        }
         val denied = grants.entries.filterNot { it.value }
         if (denied.isNotEmpty()) {
             Toast.makeText(
@@ -49,6 +62,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private var sessionStartTime: Long = 0L
+    private var timerJob: Job? = null
+    private var baselineDialog: AlertDialog? = null
     private val blinkAnimation by lazy {
         AlphaAnimation(1f, 0f).apply {
             duration = 500
@@ -76,6 +91,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        baselineDialog?.dismiss()
+        baselineDialog = null
+        timerJob?.cancel()
         viewModel.unbindPreview()
         super.onDestroy()
     }
@@ -86,16 +104,23 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onAudioKeyPressed(isLongPress: Boolean) {
-            viewModel.toggleNightVision()
+            if (!viewModel.toggleNightVision()) {
+                Toast.makeText(this@MainActivity, "IR Night Vision requires MCS8 bodycam hardware", Toast.LENGTH_SHORT).show()
+            }
         }
 
         override fun onSosKeyPressed(isLongPress: Boolean) {
-            viewModel.toggleStrobe()
-            Toast.makeText(this@MainActivity, "Emergency SOS Strobe Toggled", Toast.LENGTH_SHORT).show()
+            if (viewModel.toggleStrobe()) {
+                Toast.makeText(this@MainActivity, "Emergency SOS Strobe Toggled", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this@MainActivity, "Strobe requires MCS8 bodycam hardware", Toast.LENGTH_SHORT).show()
+            }
         }
 
         override fun onFnKeyPressed(isLongPress: Boolean) {
-            viewModel.toggleLaser()
+            if (!viewModel.toggleLaser()) {
+                Toast.makeText(this@MainActivity, "Laser requires MCS8 bodycam hardware", Toast.LENGTH_SHORT).show()
+            }
         }
 
         override fun onPicKeyPressed(isLongPress: Boolean) {
@@ -113,7 +138,7 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onRemoteStopTriggered() {
-            if (viewModel.uiState.value.isStreaming) {
+            if (viewModel.uiState.value.isSessionActive) {
                 viewModel.stopSession()
             }
         }
@@ -147,7 +172,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleHardwareRecordTrigger() {
         val state = viewModel.uiState.value
-        if (state.isStreaming) {
+        if (state.isSessionActive) {
             viewModel.stopSession()
             return
         }
@@ -207,7 +232,7 @@ class MainActivity : ComponentActivity() {
         ).show()
 
         // Auto-start recording if requested and not already streaming
-        if (payload.autoStart && !state.isStreaming) {
+        if (payload.autoStart && !state.isSessionActive) {
             if (!hasAllPermissions()) {
                 requestNeededPermissions()
                 return
@@ -217,14 +242,49 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun bindActions() {
+        binding.usernameInput.doAfterTextChanged { editable ->
+            val text = editable?.toString().orEmpty()
+            if (viewModel.uiState.value.username != text) {
+                viewModel.updateUsername(text)
+            }
+        }
+
+        binding.passwordInput.doAfterTextChanged { editable ->
+            val text = editable?.toString().orEmpty()
+            if (viewModel.uiState.value.password != text) {
+                viewModel.updatePassword(text)
+            }
+        }
+
         binding.loginButton.setOnClickListener {
+            hideKeyboard()
             viewModel.login(
                 username = binding.usernameInput.text?.toString().orEmpty(),
                 password = binding.passwordInput.text?.toString().orEmpty()
             )
         }
 
+        binding.passwordInput.setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_DONE ||
+                (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+            ) {
+                if (binding.loginButton.isEnabled) {
+                    binding.loginButton.performClick()
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        }
+
+        binding.btnDismissMessage.setOnClickListener {
+            viewModel.clearMessage()
+        }
+
         binding.startSessionButton.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             if (binding.referenceNumberInput.text.isNullOrBlank()) {
                 viewModel.updateReferenceNumber("") // Trigger error display
                 binding.referenceNumberInput.requestFocus()
@@ -234,10 +294,12 @@ class MainActivity : ComponentActivity() {
                 requestNeededPermissions()
                 return@setOnClickListener
             }
+            hideKeyboard()
             viewModel.startSession()
         }
 
         binding.stopSessionButton.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             viewModel.stopSession()
         }
 
@@ -246,7 +308,30 @@ class MainActivity : ComponentActivity() {
         }
 
         binding.highQualityToggle.setOnCheckedChangeListener { _, isChecked ->
-            viewModel.setHighQualityMode(isChecked)
+            if (viewModel.uiState.value.highQualityMode != isChecked) {
+                viewModel.setHighQualityMode(isChecked)
+            }
+        }
+
+        binding.lowLightToggle.setOnCheckedChangeListener { buttonView, isChecked ->
+            if (viewModel.uiState.value.lowLightRequested != isChecked) {
+                buttonView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                viewModel.setLowLightMode(isChecked)
+            }
+        }
+
+        binding.lightingScenarioGroup.setOnCheckedStateChangeListener { _, checkedIds ->
+            val checkedId = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
+            val scenario = when (checkedId) {
+                R.id.chipScenarioDay -> LightingScenario.DAY
+                R.id.chipScenarioNight -> LightingScenario.NIGHT
+                R.id.chipScenarioGlare -> LightingScenario.GLARE
+                R.id.chipScenarioMotion -> LightingScenario.MOTION
+                else -> LightingScenario.UNSET
+            }
+            if (viewModel.uiState.value.lightingScenario != scenario) {
+                viewModel.setLightingScenario(scenario)
+            }
         }
 
         binding.referenceNumberInput.doAfterTextChanged { editable ->
@@ -283,20 +368,58 @@ class MainActivity : ComponentActivity() {
         }
 
         binding.flipCameraIcon.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             viewModel.flipCamera()
         }
 
         binding.btnHardwareLaser.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             viewModel.toggleLaser()
         }
         binding.btnHardwareNightVision.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             viewModel.toggleNightVision()
         }
         binding.btnHardwareStrobe.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             viewModel.toggleStrobe()
         }
         binding.btnHardwareTorch.setOnClickListener {
-            viewModel.toggleTorch()
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            if (!viewModel.toggleTorch()) {
+                Toast.makeText(
+                    this,
+                    viewModel.uiState.value.message ?: "Flashlight unavailable right now",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        binding.btnDeviceBaseline.setOnClickListener {
+            showDeviceBaselineDialog()
+        }
+    }
+
+    private fun showDeviceBaselineDialog() {
+        lifecycleScope.launch {
+            val caps = viewModel.refreshDeviceBaselineAndAwait()
+            if (isFinishing || isDestroyed) {
+                return@launch
+            }
+            val reportText = caps?.toBaselineReportText()
+                ?: getString(R.string.baseline_dialog_unavailable)
+            baselineDialog?.dismiss()
+            val builder = MaterialAlertDialogBuilder(this@MainActivity)
+                .setTitle(R.string.baseline_dialog_title)
+                .setMessage(reportText)
+                .setNegativeButton(R.string.baseline_dialog_close, null)
+            if (caps != null) {
+                builder.setPositiveButton(R.string.baseline_dialog_copy) { _, _ ->
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("BodyCam W01 Baseline", reportText))
+                    Toast.makeText(this@MainActivity, R.string.baseline_report_copied, Toast.LENGTH_SHORT).show()
+                }
+            }
+            baselineDialog = builder.show()
         }
     }
 
@@ -322,6 +445,7 @@ class MainActivity : ComponentActivity() {
             binding.referenceNumberInput.setSelection(binding.referenceNumberInput.text?.length ?: 0)
         }
 
+        binding.userAvatarInitials.text = state.user?.displayName?.let(::computeInitials) ?: "OP"
         binding.userSummary.text = state.user?.let {
             "${it.displayName} (${it.role})"
         } ?: "Not logged in"
@@ -329,28 +453,50 @@ class MainActivity : ComponentActivity() {
         binding.streamStatus.text = state.streamStatus
         binding.syncStatus.text = state.syncStatus
         binding.liveProfileStatus.text = state.liveProfileSummary
+        val sessionActive = state.isSessionActive
         binding.uploadQueueStatus.text = state.uploadQueueSummary
         binding.uploadQueueStatus.visibility =
-            if (state.pendingUploadCount > 0 || state.isStreaming || state.actionInFlight) View.VISIBLE else View.GONE
+            if (state.pendingUploadCount > 0 || sessionActive || state.actionInFlight) View.VISIBLE else View.GONE
         binding.previewContainer.visibility = View.VISIBLE
-        binding.previewPlaceholder.visibility = if (state.isStreaming) View.GONE else View.VISIBLE
-        binding.sessionSummary.visibility = if (state.isStreaming) View.VISIBLE else View.GONE
+        binding.previewPlaceholder.visibility = if (sessionActive) View.GONE else View.VISIBLE
+        binding.sessionSummary.visibility = if (sessionActive) View.VISIBLE else View.GONE
+
+        val overlayModePart = when {
+            state.nightVisionActive -> "IR"
+            state.lowLightRequested -> "LOW-LIGHT"
+            else -> null
+        }
+        val overlayScenarioPart = if (state.lightingScenario != LightingScenario.UNSET) {
+            state.lightingScenario.label.uppercase(Locale.getDefault())
+        } else {
+            null
+        }
+        val overlayLabel = listOfNotNull(overlayModePart, overlayScenarioPart).joinToString(" · ")
+        if (overlayLabel.isNotBlank()) {
+            binding.captureModeOverlayText.text = overlayLabel
+            binding.captureModeOverlayPill.visibility = View.VISIBLE
+        } else {
+            binding.captureModeOverlayPill.visibility = View.GONE
+        }
 
         // Interactive Recording UI
-        if (state.isStreaming) {
+        if (sessionActive) {
+            sessionStartTime = state.sessionStartedAtElapsedMs ?: if (sessionStartTime > 0L) sessionStartTime else SystemClock.elapsedRealtime()
             if (binding.recordingIndicator.visibility != View.VISIBLE) {
                 binding.recordingIndicator.visibility = View.VISIBLE
                 binding.blinkingDot.startAnimation(blinkAnimation)
-                sessionStartTime = System.currentTimeMillis()
                 startTimer()
             }
         } else {
+            timerJob?.cancel()
+            timerJob = null
+            sessionStartTime = 0L
             binding.recordingIndicator.visibility = View.GONE
             binding.blinkingDot.clearAnimation()
         }
 
         // Button States & Visibility
-        if (state.isStreaming) {
+        if (sessionActive) {
             binding.startSessionButton.visibility = View.GONE
             binding.stopSessionButton.visibility = View.VISIBLE
             binding.stopSessionButton.isEnabled = !state.actionInFlight
@@ -359,7 +505,7 @@ class MainActivity : ComponentActivity() {
             binding.startSessionButton.visibility = View.VISIBLE
             binding.stopSessionButton.visibility = View.GONE
             binding.startSessionButton.isEnabled = state.user != null && !state.actionInFlight
-            
+
             binding.startSessionButton.text = when {
                 state.actionInFlight -> "Connecting..."
                 state.user == null -> "Sign in to Stream"
@@ -369,11 +515,21 @@ class MainActivity : ComponentActivity() {
 
         binding.loginButton.isEnabled = !state.loginInFlight
         binding.logoutButton.isEnabled = state.user != null && !state.actionInFlight
-        binding.progressBar.visibility = if (state.loginInFlight || state.actionInFlight) View.VISIBLE else View.GONE
-        binding.messageBanner.visibility = if (state.message.isNullOrBlank()) View.GONE else View.VISIBLE
+        binding.progressBar.visibility = if (state.loginInFlight) View.VISIBLE else View.GONE
+        binding.sessionProgressBar.visibility = if (state.actionInFlight) View.VISIBLE else View.GONE
+        binding.messageBanner.visibility = if (state.user == null && !state.message.isNullOrBlank()) View.VISIBLE else View.GONE
         binding.messageBanner.text = state.message
+        renderSessionMessageBanner(state.user != null, state.message)
         binding.loginStatusChip.text = if (state.user != null) "Authenticated" else "Sign in required"
-        
+
+        val statusDotColor = when {
+            state.thermalThrottling || state.streamStatus.contains("fail", ignoreCase = true) -> R.color.danger
+            state.isStreaming -> R.color.brand_primary
+            state.isCapturing || state.actionInFlight || state.streamStatus.contains("connect", ignoreCase = true) -> R.color.warning
+            else -> R.color.text_muted
+        }
+        binding.streamStatusDot.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, statusDotColor))
+
         if (state.thermalThrottling) {
             binding.streamStatus.setTextColor(ContextCompat.getColor(this, R.color.danger))
         } else {
@@ -384,15 +540,48 @@ class MainActivity : ComponentActivity() {
             if (isChecked != state.highQualityMode) {
                 isChecked = state.highQualityMode
             }
-            isEnabled = !state.isStreaming && !state.actionInFlight
+            isEnabled = !sessionActive && !state.actionInFlight
         }
 
-        binding.referenceNumberInput.isEnabled = !state.isStreaming && !state.actionInFlight
-        binding.referenceNumberLayout.isEnabled = !state.isStreaming && !state.actionInFlight
+        binding.lowLightToggle.apply {
+            if (isChecked != state.lowLightRequested) {
+                isChecked = state.lowLightRequested
+            }
+            isEnabled = !state.actionInFlight
+        }
+
+        val lowLightSummaryText = buildString {
+            append(state.lowLightStatusSummary)
+            if (!state.lowLightFallbackReason.isNullOrBlank()) {
+                append(" - ")
+                append(state.lowLightFallbackReason)
+            }
+        }
+        binding.lowLightStatusText.text = lowLightSummaryText
+        val lowLightColorRes = when {
+            !state.lowLightFallbackReason.isNullOrBlank() -> R.color.warning_text
+            state.lowLightRequested || state.nightVisionActive -> R.color.banner_text
+            else -> R.color.text_secondary
+        }
+        binding.lowLightStatusText.setTextColor(ContextCompat.getColor(this, lowLightColorRes))
+
+        val targetChipId = when (state.lightingScenario) {
+            LightingScenario.DAY -> R.id.chipScenarioDay
+            LightingScenario.NIGHT -> R.id.chipScenarioNight
+            LightingScenario.GLARE -> R.id.chipScenarioGlare
+            LightingScenario.MOTION -> R.id.chipScenarioMotion
+            LightingScenario.UNSET -> R.id.chipScenarioAuto
+        }
+        if (binding.lightingScenarioGroup.checkedChipId != targetChipId) {
+            binding.lightingScenarioGroup.check(targetChipId)
+        }
+
+        binding.referenceNumberInput.isEnabled = !sessionActive && !state.actionInFlight
+        binding.referenceNumberLayout.isEnabled = !sessionActive && !state.actionInFlight
         binding.referenceNumberLayout.error = state.referenceError
 
         binding.flipCameraIcon.apply {
-            visibility = if (state.isStreaming && state.canFlipCamera) View.VISIBLE else View.GONE
+            visibility = if (sessionActive && state.canFlipCamera) View.VISIBLE else View.GONE
             isEnabled = !state.cameraSwitchInFlight
             alpha = if (state.cameraSwitchInFlight) 0.5f else 1.0f
         }
@@ -404,51 +593,36 @@ class MainActivity : ComponentActivity() {
             binding.sessionLayout.visibility = if (state.user != null) View.VISIBLE else View.GONE
         }
 
-        // Hardware quick controls state
-        binding.btnHardwareLaser.apply {
-            text = if (state.laserActive) "Laser: ON" else "Laser"
-            isSelected = state.laserActive
-            if (state.laserActive) {
-                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.danger))
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_inverse))
-            } else {
-                setBackgroundColor(ContextCompat.getColor(this@MainActivity, android.R.color.transparent))
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-            }
-        }
-        binding.btnHardwareNightVision.apply {
-            text = if (state.nightVisionActive) "IR: ON" else "Night Vision"
-            isSelected = state.nightVisionActive
-            if (state.nightVisionActive) {
-                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.brand_primary))
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_inverse))
-            } else {
-                setBackgroundColor(ContextCompat.getColor(this@MainActivity, android.R.color.transparent))
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-            }
-        }
-        binding.btnHardwareStrobe.apply {
-            text = if (state.strobeActive) "Strobe: ON" else "Strobe"
-            isSelected = state.strobeActive
-            if (state.strobeActive) {
-                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.danger))
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_inverse))
-            } else {
-                setBackgroundColor(ContextCompat.getColor(this@MainActivity, android.R.color.transparent))
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-            }
-        }
-        binding.btnHardwareTorch.apply {
-            text = if (state.torchActive) "Torch: ON" else "Flashlight"
-            isSelected = state.torchActive
-            if (state.torchActive) {
-                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.brand_primary_dark))
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_inverse))
-            } else {
-                setBackgroundColor(ContextCompat.getColor(this@MainActivity, android.R.color.transparent))
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-            }
-        }
+        // Hardware quick controls state (preserving Material3 shape & corner radius)
+        val oemAlpha = if (state.oemHardwareAvailable) 1.0f else 0.55f
+        styleHardwareButton(
+            button = binding.btnHardwareLaser,
+            label = if (state.laserActive) "Laser: ON" else getString(R.string.hw_laser_btn),
+            active = state.laserActive,
+            activeBgColorRes = R.color.danger,
+            alpha = oemAlpha
+        )
+        styleHardwareButton(
+            button = binding.btnHardwareNightVision,
+            label = if (state.nightVisionActive) "IR: ON" else getString(R.string.hw_nv_btn),
+            active = state.nightVisionActive,
+            activeBgColorRes = R.color.brand_primary,
+            alpha = oemAlpha
+        )
+        styleHardwareButton(
+            button = binding.btnHardwareStrobe,
+            label = if (state.strobeActive) "Strobe: ON" else getString(R.string.hw_strobe_btn),
+            active = state.strobeActive,
+            activeBgColorRes = R.color.danger,
+            alpha = oemAlpha
+        )
+        styleHardwareButton(
+            button = binding.btnHardwareTorch,
+            label = if (state.torchActive) "Torch: ON" else getString(R.string.hw_torch_btn),
+            active = state.torchActive,
+            activeBgColorRes = R.color.brand_primary_dark,
+            alpha = 1.0f
+        )
         if (!state.hardwareDeviceSn.isNullOrBlank()) {
             binding.hardwareSnText.text = "S/N: ${state.hardwareDeviceSn}"
             binding.hardwareSnText.visibility = View.VISIBLE
@@ -457,15 +631,78 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun styleHardwareButton(
+        button: MaterialButton,
+        label: String,
+        active: Boolean,
+        activeBgColorRes: Int,
+        alpha: Float
+    ) {
+        button.text = label
+        button.isSelected = active
+        button.alpha = alpha
+        if (active) {
+            val activeBg = ContextCompat.getColor(this, activeBgColorRes)
+            val inverse = ContextCompat.getColor(this, R.color.text_inverse)
+            button.backgroundTintList = ColorStateList.valueOf(activeBg)
+            button.strokeColor = ColorStateList.valueOf(activeBg)
+            button.setTextColor(inverse)
+            button.iconTint = ColorStateList.valueOf(inverse)
+        } else {
+            val softBg = ContextCompat.getColor(this, R.color.card_background_soft)
+            val stroke = ContextCompat.getColor(this, R.color.surface_stroke)
+            val primaryText = ContextCompat.getColor(this, R.color.text_primary)
+            button.backgroundTintList = ColorStateList.valueOf(softBg)
+            button.strokeColor = ColorStateList.valueOf(stroke)
+            button.setTextColor(primaryText)
+            button.iconTint = ColorStateList.valueOf(primaryText)
+        }
+    }
+
+    private fun renderSessionMessageBanner(signedIn: Boolean, message: String?) {
+        if (!signedIn || message.isNullOrBlank()) {
+            binding.sessionMessageBanner.visibility = View.GONE
+            return
+        }
+        binding.sessionMessageBanner.visibility = View.VISIBLE
+        binding.sessionMessageText.text = message
+
+        val lower = message.lowercase(Locale.getDefault())
+        when {
+            lower.contains("error") || lower.contains("failed") || lower.contains("expired") || lower.contains("unavailable") -> {
+                binding.sessionMessageBanner.setBackgroundResource(R.drawable.banner_error_background)
+                binding.sessionMessageText.setTextColor(ContextCompat.getColor(this, R.color.danger_text))
+            }
+            lower.contains("thermal") || lower.contains("fallback") || lower.contains("warning") -> {
+                binding.sessionMessageBanner.setBackgroundResource(R.drawable.banner_warning_background)
+                binding.sessionMessageText.setTextColor(ContextCompat.getColor(this, R.color.warning_text))
+            }
+            else -> {
+                binding.sessionMessageBanner.setBackgroundResource(R.drawable.banner_background)
+                binding.sessionMessageText.setTextColor(ContextCompat.getColor(this, R.color.banner_text))
+            }
+        }
+    }
+
+    private fun computeInitials(displayName: String): String {
+        val parts = displayName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        return when {
+            parts.isEmpty() -> "OP"
+            parts.size == 1 -> parts[0].take(2).uppercase(Locale.getDefault())
+            else -> "${parts.first().first()}${parts.last().first()}".uppercase(Locale.getDefault())
+        }
+    }
+
     private fun startTimer() {
-        lifecycleScope.launch {
+        timerJob?.cancel()
+        timerJob = lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (binding.recordingIndicator.visibility == View.VISIBLE) {
-                    val elapsed = System.currentTimeMillis() - sessionStartTime
+                    val elapsed = (SystemClock.elapsedRealtime() - sessionStartTime).coerceAtLeast(0L)
                     val hours = TimeUnit.MILLISECONDS.toHours(elapsed)
                     val minutes = TimeUnit.MILLISECONDS.toMinutes(elapsed) % 60
                     val seconds = TimeUnit.MILLISECONDS.toSeconds(elapsed) % 60
-                    
+
                     binding.recordingTimer.text = if (hours > 0) {
                         String.format(Locale.getDefault(), "%02d:%02d:%02d", hours, minutes, seconds)
                     } else {
@@ -479,7 +716,8 @@ class MainActivity : ComponentActivity() {
 
     private fun hideKeyboard() {
         val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.hideSoftInputFromWindow(binding.referenceNumberInput.windowToken, 0)
+        val target = currentFocus ?: binding.root
+        imm?.hideSoftInputFromWindow(target.windowToken, 0)
     }
 
     private fun ensureReferenceFieldVisible(target: View) {
@@ -540,30 +778,34 @@ class MainActivity : ComponentActivity() {
             }
             KeyEvent.KEYCODE_F1,
             KeyEvent.KEYCODE_BUTTON_2 -> {
-                if (event?.repeatCount == 0) {
-                    viewModel.toggleLaser()
+                if (event?.repeatCount == 0 && !viewModel.toggleLaser()) {
+                    Toast.makeText(this, "Laser requires MCS8 bodycam hardware", Toast.LENGTH_SHORT).show()
                 }
                 return true
             }
             KeyEvent.KEYCODE_F2,
             KeyEvent.KEYCODE_BUTTON_3,
             KeyEvent.KEYCODE_EXPLORER -> {
-                if (event?.repeatCount == 0) {
-                    viewModel.toggleNightVision()
+                if (event?.repeatCount == 0 && !viewModel.toggleNightVision()) {
+                    Toast.makeText(this, "IR Night Vision requires MCS8 bodycam hardware", Toast.LENGTH_SHORT).show()
                 }
                 return true
             }
             KeyEvent.KEYCODE_F3,
             KeyEvent.KEYCODE_BUTTON_4 -> {
-                if (event?.repeatCount == 0) {
-                    viewModel.toggleStrobe()
+                if (event?.repeatCount == 0 && !viewModel.toggleStrobe()) {
+                    Toast.makeText(this, "Strobe requires MCS8 bodycam hardware", Toast.LENGTH_SHORT).show()
                 }
                 return true
             }
             KeyEvent.KEYCODE_FOCUS,
             KeyEvent.KEYCODE_CALL -> {
-                if (event?.repeatCount == 0) {
-                    viewModel.toggleTorch()
+                if (event?.repeatCount == 0 && !viewModel.toggleTorch()) {
+                    Toast.makeText(
+                        this,
+                        viewModel.uiState.value.message ?: "Flashlight unavailable right now",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
                 return true
             }

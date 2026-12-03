@@ -17,6 +17,7 @@ public record SessionRecordingTimelineSegmentResponse(
         Instant segmentEndedAt,
         Long sessionElapsedStartMs,
         Long sessionElapsedEndMs,
-        RecordingTranscriptStatus transcriptStatus
+        RecordingTranscriptStatus transcriptStatus,
+        RecordingMetadataResponse metadata
 ) {
 }

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Karebo body cam</string>
+    <string name="app_name">Karebo Body Cam</string>
     <string name="brand_name_short">Karebo Body Cam</string>
-    <string name="brand_slogan">Secure Field Operations</string>
+    <string name="brand_slogan">Secure Field Capture &amp; Live Operations</string>
 
     <!-- Login Screen -->
     <string name="hint_username">Username</string>
@@ -10,14 +10,15 @@
     <string name="action_sign_in">Sign In</string>
 
     <!-- Session Screen -->
-    <string name="label_live_stream">Live Stream</string>
-    <string name="label_data_sync">Data Sync</string>
+    <string name="label_live_stream">Stream Status</string>
+    <string name="label_data_sync">Upload &amp; Sync</string>
     <string name="upload_queue_clear">Queue clear</string>
-    <string name="hint_reference_number">Reference Number</string>
-    <string name="helper_reference_number">Required before starting a live session</string>
-    <string name="action_start_stream">Start Stream</string>
-    <string name="action_stop">Stop</string>
-    <string name="action_logout">Logout</string>
+    <string name="hint_reference_number">Work Order / Reference Number</string>
+    <string name="helper_reference_number">Required before starting capture</string>
+    <string name="action_start_stream">Start Capture</string>
+    <string name="action_stop">Stop Capture</string>
+    <string name="action_logout">Sign Out</string>
+    <string name="action_dismiss">Dismiss</string>
     <string name="action_switch_to_front_camera">Switch to Front Camera</string>
     <string name="action_switch_to_back_camera">Switch to Back Camera</string>
     <string name="action_switching_camera">Switching Camera...</string>
@@ -25,19 +26,34 @@
 
     <!-- Preview States -->
     <string name="preview_idle_title">Camera Standby</string>
-    <string name="preview_idle_copy">Ready for field recording session</string>
+    <string name="preview_idle_copy">Enter a reference number and tap Start Capture</string>
     <string name="status_live">LIVE</string>
     <string name="env_managed">Managed by deployed environment</string>
     <string name="env_missing">Backend configuration missing</string>
-    <string name="live_profile_unavailable">Live profile unavailable</string>
+    <string name="live_profile_unavailable">Live profile ready on start</string>
 
-    <!-- Settings -->
-    <string name="setting_high_quality">High Quality Capture (FHD + smoother live stream)</string>
+    <!-- Capture & Low-Light -->
+    <string name="section_capture_settings">Capture &amp; Low-Light</string>
+    <string name="setting_high_quality">High Quality Capture (FHD + 24 FPS live)</string>
+    <string name="setting_low_light_boost">Low-Light Video Boost</string>
+    <string name="low_light_status_default">Low-Light: Standard</string>
+    <string name="lighting_scenario_label">Field Scenario</string>
+    <string name="scenario_auto">Auto</string>
+    <string name="scenario_day">Day</string>
+    <string name="scenario_night">Night</string>
+    <string name="scenario_glare">Glare</string>
+    <string name="scenario_motion">Motion</string>
 
     <!-- Hardware Controls -->
     <string name="hw_controls_title">Device Controls</string>
+    <string name="hw_baseline_btn">Baseline Info</string>
     <string name="hw_laser_btn">Laser</string>
     <string name="hw_nv_btn">Night Vision</string>
     <string name="hw_strobe_btn">Strobe</string>
     <string name="hw_torch_btn">Flashlight</string>
+    <string name="baseline_dialog_title">Device &amp; Camera Baseline (W01)</string>
+    <string name="baseline_dialog_unavailable">Probing camera capabilities...</string>
+    <string name="baseline_dialog_copy">Copy Report</string>
+    <string name="baseline_dialog_close">Close</string>
+    <string name="baseline_report_copied">Baseline report copied to clipboard</string>
 </resources>

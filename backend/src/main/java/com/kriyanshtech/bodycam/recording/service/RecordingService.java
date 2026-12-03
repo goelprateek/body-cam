@@ -725,7 +725,8 @@ public class RecordingService {
                 segmentEndedAt,
                 sessionElapsedStartMs,
                 sessionElapsedEndMs,
-                asset.getTranscript() == null ? null : asset.getTranscript().getStatus());
+                asset.getTranscript() == null ? null : asset.getTranscript().getStatus(),
+                mapMetadata(metadata));
     }
 
     private boolean isAudioUploadObjectKey(String objectKey) {
