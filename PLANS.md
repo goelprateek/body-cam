@@ -10,7 +10,7 @@
 
 | Phase | Area | Status | Notes |
 | --- | --- | --- | --- |
-| 1 | Infrastructure | `Implemented` | Compose split, LiveKit, MinIO, PostgreSQL, and production readiness wiring are in place. |
+| 1 | Infrastructure | `Implemented` | Compose split, LiveKit, RustFS (S3-compatible object storage), PostgreSQL, and production readiness wiring are in place. |
 | 2 | Backend | `Implemented` | Auth, session APIs, recording APIs, LiveKit token generation, and transcript backend foundations are implemented. |
 | 3 | Android | `Implemented` | Login, session start/stop, local recording, LiveKit publishing, and queued upload flow are implemented. |
 | 4 | Frontend | `Implemented` | Operator login, dashboard, live session join, archive playback, and transcript review are implemented. |
@@ -18,6 +18,7 @@
 | 6 | Continuous Session Recording | `Implemented` first slice | Session timeline metadata, backend timeline APIs, continuous playback, and async export packaging are implemented. Merged session artifacts remain optional future work. |
 | 7 | Recording And Transcript Robustness | `Partially Implemented` | Async transcript jobs, idempotent ingest, integrity states, queue visibility, session transcript search, and `10s` segments are implemented. A dedicated transcript assembly stage still remains to be added. |
 | 8 | Bodycam Hardware & Button Controls | `Implemented` | MCS8 OEM PolicyManager stubs, safe DeviceHardwareManager abstraction, on-screen quick action buttons, and physical hardware key mappings. |
+| 9 | Utility Night Capture Baseline & Low-Light Prototype (W01 + W02) | `Implemented` | Android device/camera capability probe (`CameraCapabilityProbe`), live low-light video boost with per-device fallback (`CAMERA2_LOW_LIGHT_BOOST` -> `EXPOSURE_COMPENSATION` -> `TORCH_ASSIST`), CameraX torch fallback on non-OEM devices, W01 scenario tags, end-to-end `sensorPayload` timeline & export visibility, and Gemini-aligned Android skills in `.agents/skills/`. |
 
 # Phase 1 - Infrastructure
 
@@ -26,7 +27,7 @@
 - setup PostgreSQL
 - setup LiveKit
 - setup coturn
-- setup MinIO
+- setup RustFS (S3-compatible object storage)
 - publish LiveKit on a dedicated production `wss://` subdomain for Android and operator clients
 
 Success Criteria:
@@ -173,4 +174,25 @@ Success Criteria:
 - safe runtime wrapper guards non-OEM devices and emulators against crashes
 - physical bodycam buttons trigger recording sessions and hardware lights
 - hardware quick-action buttons display active state in the dashboard UI
+
+---
+
+# Phase 9 - Utility Night Capture Baseline & Low-Light Prototype (W01 + W02)
+
+Reference docs:
+- `output/pdf/body-cam-utility-innovation-roadmap.pdf`
+- `.agents/skills/android-bodycam/SKILL.md`
+- `.agents/skills/android-verification/SKILL.md`
+
+Objective:
+- inventory device/camera firmware, Android SDK, CameraX `1.6.2` hardware level, flash unit, exposure compensation range, Camera2 low-light boost availability, and MCS8 OEM hardware/ambient light capability
+- enable a live **Low-Light Video Boost** toggle in `android-app/` without rebinding the shared `Preview + VideoCapture + ImageAnalysis` pipeline or interrupting `10s` MP4 segment uploads or LiveKit streaming
+- apply deterministic per-device fallbacks (`CAMERA2_LOW_LIGHT_BOOST` -> `EXPOSURE_COMPENSATION` -> `TORCH_ASSIST` -> `NONE`, with `OEM_IR` taking precedence when active) and CameraX `enableTorch(...)` fallback on standard phones
+- capture W01 lighting scenario tags (`Auto`, `Day`, `Night`, `Glare`, `Motion`) and baseline telemetry in `RecordingMetadataRequest.sensorPayload`, persisted in PostgreSQL alongside RustFS video segments, exposed in backend timeline/export APIs, and surfaced on the Angular Recordings page
+
+Success Criteria:
+- `CameraCapabilityProbe` logs and surfaces a copyable W01 baseline report in standby and active capture
+- toggling Low-Light Video Boost or Flashlight leaves `10s` local MP4 recording and LiveKit streaming uninterrupted
+- backend `GET /api/sessions/{sessionId}/recordings/timeline` and export `recordings.json` include segment `metadata.sensorPayload`
+- Angular operator console displays active segment capture mode, fallback strategy tooltip, and scenario tag
 

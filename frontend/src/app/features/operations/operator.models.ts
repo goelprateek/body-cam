@@ -214,6 +214,7 @@ export interface SessionRecordingTimelineSegmentResponse {
   sessionElapsedStartMs: number | null;
   sessionElapsedEndMs: number | null;
   transcriptStatus?: RecordingTranscriptStatus | null;
+  metadata?: RecordingMetadataResponse | null;
 }
 
 export interface SessionRecordingTimelineGapResponse {

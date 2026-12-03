@@ -210,7 +210,70 @@ class RecordingServiceTest {
         assertThat(timeline.segments().getFirst().segmentSequence()).isNull();
         assertThat(timeline.segments().getFirst().sessionElapsedStartMs()).isNull();
         assertThat(timeline.segments().getFirst().sessionElapsedEndMs()).isNull();
+        assertThat(timeline.segments().getFirst().metadata()).isNull();
     }
+
+    @Test
+    void sessionTimelineIncludesCaptureModeAndBaselineSensorPayload() {
+        UUID sessionId = UUID.randomUUID();
+        UUID recordingId = UUID.randomUUID();
+        LiveSession session = session(sessionId);
+        session.setEndedAt(Instant.parse("2026-06-13T10:27:29Z"));
+
+        ObjectMapper mapper = new ObjectMapper();
+        var sensorPayload = mapper.createObjectNode();
+        sensorPayload.put("captureMode", "low_light_boost");
+        sensorPayload.put("lowLightStrategy", "exposure_compensation");
+        sensorPayload.put("lightingScenario", "night");
+        var deviceBaseline = sensorPayload.putObject("deviceBaseline");
+        deviceBaseline.put("manufacturer", "TestOEM");
+        deviceBaseline.put("model", "BodyCam-X1");
+        deviceBaseline.put("hardwareLevel", "FULL");
+
+        RecordingMetadata metadata = new RecordingMetadata();
+        metadata.setRecordingId(recordingId);
+        metadata.setSegmentSequence(0);
+        metadata.setSessionElapsedStartMs(0L);
+        metadata.setSessionElapsedEndMs(10_000L);
+        metadata.setCameraFacing("BACK");
+        metadata.setSensorPayload(sensorPayload);
+
+        RecordingAsset recording = new RecordingAsset();
+        recording.setId(recordingId);
+        recording.setSession(session);
+        recording.setObjectKey("sessions/%s/%s.mp4".formatted(sessionId, recordingId));
+        recording.setDurationSeconds(10);
+        recording.setCreatedAt(Instant.parse("2026-06-13T10:15:30Z"));
+        recording.setActive(true);
+        recording.setMetadata(metadata);
+
+        when(liveSessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
+        when(recordingAssetRepository.findActiveBySessionIdOrderByCreatedAtAsc(sessionId))
+                .thenReturn(java.util.List.of(recording));
+        when(objectStorageService.presignedPlaybackUrl(recording.getObjectKey(), 300))
+                .thenReturn("http://rustfs/playback/video.mp4");
+        recordingService = new RecordingService(
+                recordingAssetRepository,
+                recordingMetadataRepository,
+                liveSessionRepository,
+                objectStorageService,
+                recordingAudioStorageService,
+                recordingRetentionService,
+                cursorCodec,
+                mapper);
+
+        var timeline = recordingService.sessionTimeline(sessionId);
+
+        assertThat(timeline.segments()).hasSize(1);
+        var segmentMetadata = timeline.segments().getFirst().metadata();
+        assertThat(segmentMetadata).isNotNull();
+        assertThat(segmentMetadata.cameraFacing()).isEqualTo("BACK");
+        assertThat(segmentMetadata.sensorPayload().path("captureMode").asText()).isEqualTo("low_light_boost");
+        assertThat(segmentMetadata.sensorPayload().path("lowLightStrategy").asText()).isEqualTo("exposure_compensation");
+        assertThat(segmentMetadata.sensorPayload().path("lightingScenario").asText()).isEqualTo("night");
+        assertThat(segmentMetadata.sensorPayload().path("deviceBaseline").path("model").asText()).isEqualTo("BodyCam-X1");
+    }
+
     private LiveSession session(UUID sessionId) {
         LiveSession session = new LiveSession();
         session.setId(sessionId);

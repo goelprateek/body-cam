@@ -53,8 +53,7 @@ class DeviceHardwareManager(private val context: Context) {
             true
         }.getOrElse { error ->
             Log.w(tag, "Failed to toggle laser (may not be running on MCS8 bodycam): ${error.message}")
-            // Still toggle UI state for emulation/testing if needed
-            _laserActive.value = nextState
+            _laserActive.value = false
             false
         }
     }
@@ -72,7 +71,7 @@ class DeviceHardwareManager(private val context: Context) {
             true
         }.getOrElse { error ->
             Log.w(tag, "Failed to toggle night vision: ${error.message}")
-            _nightVisionActive.value = nextState
+            _nightVisionActive.value = false
             false
         }
     }
@@ -89,7 +88,7 @@ class DeviceHardwareManager(private val context: Context) {
             true
         }.getOrElse { error ->
             Log.w(tag, "Failed to toggle strobe: ${error.message}")
-            _strobeActive.value = nextState
+            _strobeActive.value = false
             false
         }
     }
@@ -106,7 +105,7 @@ class DeviceHardwareManager(private val context: Context) {
             true
         }.getOrElse { error ->
             Log.w(tag, "Failed to toggle torch: ${error.message}")
-            _torchActive.value = nextState
+            _torchActive.value = false
             false
         }
     }

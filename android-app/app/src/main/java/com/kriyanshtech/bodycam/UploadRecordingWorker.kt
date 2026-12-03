@@ -3,6 +3,7 @@ package com.kriyanshtech.bodycam
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.kriyanshtech.bodycam.capture.LowLightPolicyResolver
 import okhttp3.ResponseBody
 import org.json.JSONObject
 import retrofit2.HttpException
@@ -31,6 +32,7 @@ class UploadRecordingWorker(
         val sessionElapsedStartMs = inputData.getLong(KEY_SESSION_ELAPSED_START_MS, -1L).takeIf { it >= 0L }
         val sessionElapsedEndMs = inputData.getLong(KEY_SESSION_ELAPSED_END_MS, -1L).takeIf { it >= 0L }
         val highQuality = inputData.getBoolean(KEY_HIGH_QUALITY, false)
+        val captureTelemetryJson = inputData.getString(KEY_CAPTURE_TELEMETRY_JSON)
         val file = File(filePath)
 
         if (!file.exists()) {
@@ -45,6 +47,12 @@ class UploadRecordingWorker(
 
         return try {
             val location = locationMetadataProvider.getLatestLocationMetadata()
+            val sensorPayload = linkedMapOf<String, Any?>(
+                "source" to "android-app",
+                "highQuality" to highQuality,
+                "uploadedAt" to Instant.now().toString()
+            )
+            sensorPayload.putAll(LowLightPolicyResolver.parseCaptureTelemetryJson(captureTelemetryJson))
             val metadata = RecordingMetadataRequest(
                 capturedAt = capturedAt,
                 segmentSequence = segmentSequence,
@@ -57,11 +65,7 @@ class UploadRecordingWorker(
                 altitudeMeters = location?.altitudeMeters,
                 locationAccuracyMeters = location?.locationAccuracyMeters,
                 cameraFacing = cameraFacing,
-                sensorPayload = mapOf(
-                    "source" to "android-app",
-                    "highQuality" to highQuality,
-                    "uploadedAt" to Instant.now().toString()
-                )
+                sensorPayload = sensorPayload
             )
             repository.uploadRecording(
                 backendUrl = backendUrl,
@@ -110,7 +114,7 @@ class UploadRecordingWorker(
                 val buffer = source.buffer.clone()
                 val rawBody = buffer.readUtf8(16384L.coerceAtMost(buffer.size))
                 if (rawBody.isBlank()) return null
-                
+
                 // Try to parse as JSON to get the 'message' field
                 runCatching {
                     JSONObject(rawBody).optString("message").takeIf { it.isNotBlank() }
@@ -133,5 +137,6 @@ class UploadRecordingWorker(
         const val KEY_SESSION_ELAPSED_START_MS = "session_elapsed_start_ms"
         const val KEY_SESSION_ELAPSED_END_MS = "session_elapsed_end_ms"
         const val KEY_HIGH_QUALITY = "high_quality"
+        const val KEY_CAPTURE_TELEMETRY_JSON = "capture_telemetry_json"
     }
 }

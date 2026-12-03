@@ -32,6 +32,7 @@
 *.jks binary
 *.so binary
 
+.agents export-ignore
 .codex export-ignore
 .vscode export-ignore
 .gradle-user-home export-ignore

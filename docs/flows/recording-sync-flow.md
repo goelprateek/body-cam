@@ -2,7 +2,7 @@
 
 ## Intent
 
-The current MVP recording design stores media locally on the field device first, then uploads finalized clip files to the backend recording API. The backend writes each clip to MinIO and stores recording metadata keyed to the active backend session. If the user flips between front and back cameras, the app closes the current clip cleanly, switches the lens, starts a new clip, and continues uploading under the same `sessionId`. Each clip may also carry optional structured metadata such as location, camera-facing, and future thermal or sensor context.
+The current MVP recording design stores media locally on the field device first, then uploads finalized clip files to the backend recording API. The backend writes each clip to RustFS (S3-compatible object storage) and stores recording metadata keyed to the active backend session. If the user flips between front and back cameras, the app closes the current clip cleanly, switches the lens, starts a new clip, and continues uploading under the same `sessionId`. Each clip may also carry optional structured metadata such as location, camera-facing, low-light capture telemetry, and future thermal or sensor context.
 
 ## Flow Diagram
 
@@ -22,11 +22,11 @@ Sync Worker
   v
 Spring Boot Recording API
   |
-  | 4. write clip object to MinIO using session-scoped object key
+  | 4. write clip object to RustFS using session-scoped object key
   |    sessions/<sessionId>/<clip-id>.mp4
   |    and persist clip metadata if present
   v
-MinIO / S3 Bucket
+RustFS / S3 Bucket
   |
   | 5. backend saves one recording row for that clip under the same session
   |    plus optional `recording_metadata`
@@ -57,6 +57,7 @@ Replay in browser
 - Optional extensible clip context lives in `recording_metadata`.
 - Query-friendly fields such as latitude, longitude, capture time, camera-facing, and thermal summary are stored as typed columns.
 - More variable device or sensor details can flow through `sensorPayload`.
+- W01/W02 Android capture telemetry populates `sensorPayload` with `captureMode` (`standard`, `low_light_boost`, `oem_ir`), `lowLightRequested`, `lowLightStrategy`, `lowLightFallbackReason`, `lowLightBoostSupported`, `lowLightBoostActive`, `exposureCompensationIndex`, `torchActive`, `torchSource`, `nightVisionActive`, `photosensitiveLevel`, `lightingScenario` (`unset`, `day`, `night`, `glare`, `motion`), and `deviceBaseline` (hardware/SDK/Camera2 capabilities).
 - This split keeps the core recording table stable while allowing future capture enrichments without redesigning the session model.
 
 ## Sync Expectations
@@ -84,7 +85,7 @@ UPLOADING
   -> Android app is posting the clip to the backend recording API with the current sessionId and optional metadata
 
 UPLOADED
-  -> backend has stored the object in MinIO
+  -> backend has stored the object in RustFS
 
 REGISTERED
   -> backend recording row and optional metadata row created for the uploaded clip under the same session

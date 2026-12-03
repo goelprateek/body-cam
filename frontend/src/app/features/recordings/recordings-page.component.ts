@@ -321,6 +321,120 @@ export class RecordingsPageComponent implements OnDestroy {
     return `Segment ${index + 1}`;
   }
 
+  private activeSegmentSensorPayload(): Record<string, unknown> | null {
+    const rawPayload = this.activeTimelineSegment()?.metadata?.sensorPayload;
+    if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
+      return null;
+    }
+    return rawPayload as Record<string, unknown>;
+  }
+
+  activeSegmentCaptureModeLabel(): string | null {
+    const payload = this.activeSegmentSensorPayload();
+    if (!payload) {
+      return null;
+    }
+    const mode = typeof payload['captureMode'] === 'string' ? payload['captureMode'] : null;
+    if (!mode) {
+      return null;
+    }
+    const baseLabel =
+      mode === 'low_light_boost'
+        ? 'Low-Light'
+        : mode === 'oem_ir'
+          ? 'IR Night Vision'
+          : 'Standard';
+    const strategy = typeof payload['lowLightStrategy'] === 'string' ? payload['lowLightStrategy'] : null;
+    const evIndex = typeof payload['exposureCompensationIndex'] === 'number' ? payload['exposureCompensationIndex'] : null;
+    const strategyDetail =
+      strategy === 'camera2_low_light_boost'
+        ? 'Boost'
+        : strategy === 'exposure_compensation'
+          ? evIndex != null && evIndex > 0
+            ? `Exp +${evIndex}`
+            : 'Exp'
+          : strategy === 'torch_assist'
+            ? 'Torch'
+            : null;
+    return strategyDetail ? `${baseLabel} (${strategyDetail})` : baseLabel;
+  }
+
+  activeSegmentCaptureModeClass(): string {
+    const mode = this.activeSegmentSensorPayload()?.['captureMode'];
+    if (mode === 'low_light_boost') {
+      return 'capture-mode-low-light';
+    }
+    if (mode === 'oem_ir') {
+      return 'capture-mode-ir';
+    }
+    return '';
+  }
+
+  activeSegmentCaptureModeIcon(): string {
+    const mode = this.activeSegmentSensorPayload()?.['captureMode'];
+    if (mode === 'low_light_boost') {
+      return 'nights_stay';
+    }
+    if (mode === 'oem_ir') {
+      return 'visibility';
+    }
+    return 'wb_sunny';
+  }
+
+  activeSegmentLightingScenarioLabel(): string | null {
+    const scenario = this.activeSegmentSensorPayload()?.['lightingScenario'];
+    if (typeof scenario !== 'string' || !scenario || scenario === 'unset') {
+      return null;
+    }
+    return scenario.toUpperCase();
+  }
+
+  activeSegmentCaptureModeTooltip(): string {
+    const metadata = this.activeTimelineSegment()?.metadata;
+    const payload = this.activeSegmentSensorPayload();
+    if (!payload) {
+      return '';
+    }
+
+    const lines: string[] = [];
+    const baseline =
+      payload['deviceBaseline'] && typeof payload['deviceBaseline'] === 'object' && !Array.isArray(payload['deviceBaseline'])
+        ? (payload['deviceBaseline'] as Record<string, unknown>)
+        : null;
+
+    if (baseline) {
+      const manufacturer = typeof baseline['manufacturer'] === 'string' ? baseline['manufacturer'] : '';
+      const model = typeof baseline['model'] === 'string' ? baseline['model'] : '';
+      const sdk = baseline['sdkInt'] != null ? `API ${baseline['sdkInt']}` : '';
+      const hwLevel = typeof baseline['hardwareLevel'] === 'string' ? baseline['hardwareLevel'] : '';
+      const deviceLine = [manufacturer, model].filter(Boolean).join(' ');
+      if (deviceLine || sdk || hwLevel) {
+        lines.push(`Device: ${[deviceLine, sdk, hwLevel].filter(Boolean).join(' | ')}`);
+      }
+    }
+
+    if (metadata?.cameraFacing) {
+      lines.push(`Camera: ${metadata.cameraFacing}`);
+    }
+    if (typeof payload['lowLightStrategy'] === 'string') {
+      lines.push(`Strategy: ${payload['lowLightStrategy']}`);
+    }
+    if (typeof payload['lowLightFallbackReason'] === 'string' && payload['lowLightFallbackReason']) {
+      lines.push(`Fallback: ${payload['lowLightFallbackReason']}`);
+    }
+    if (payload['torchActive'] === true) {
+      const source = typeof payload['torchSource'] === 'string' ? payload['torchSource'] : 'on';
+      lines.push(`Torch: ON (${source})`);
+    }
+    if (payload['nightVisionActive'] === true) {
+      lines.push('OEM IR: ON');
+    }
+    if (payload['photosensitiveLevel'] != null) {
+      lines.push(`Ambient Light: ${payload['photosensitiveLevel']}`);
+    }
+    return lines.join(' | ');
+  }
+
   segmentWarning(segment: SessionRecordingTimelineSegmentResponse): boolean {
     return segment.sessionElapsedStartMs == null || segment.sessionElapsedEndMs == null;
   }

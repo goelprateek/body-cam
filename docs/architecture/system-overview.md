@@ -9,11 +9,13 @@
 - `android-app/`
   Field worker app. Captures audio and video, stores media locally first, publishes to LiveKit for near real-time viewing, and uploads finalized recording files to the backend recording API. During an active session it can switch between front and back cameras, but all generated clips still remain under the same session.
 - `backend/`
-  Spring Boot API. Owns operator authentication, session metadata, recording metadata, LiveKit join token generation, recording upload handoff into MinIO, and the post-recording transcript pipeline. The backend groups uploaded clips by `sessionId`, stores each uploaded segment as a recording row for that session, supports an extensible per-clip metadata model for location, camera-facing, thermal, and future sensor data, and should treat STT output as intermediate data that must pass through transcript assembly before becoming the stored transcript artifact.
+  Spring Boot API. Owns operator authentication, session metadata, recording metadata, LiveKit join token generation, recording upload handoff into RustFS (S3-compatible object storage), and the post-recording transcript pipeline. The backend groups uploaded clips by `sessionId`, stores each uploaded segment as a recording row for that session, supports an extensible per-clip metadata model for location, camera-facing, thermal, and future sensor data, and should treat STT output as intermediate data that must pass through transcript assembly before becoming the stored transcript artifact.
 - `frontend/`
   Angular backoffice console. Operators sign in, inspect sessions, create browser-share sessions, choose between viewer-only and publisher links, join live rooms, and review recordings.
 - `infra/`
-  Docker Compose topology for local and production environments, including LiveKit, MinIO, PostgreSQL, coturn, and runtime services.
+  Docker Compose topology for local and production environments, including LiveKit, RustFS, PostgreSQL, coturn, and runtime services.
+
+> Note: `docs/bodycam_mvp_architecture.pdf` reflects the original 1-week MVP diagram prior to swapping MinIO for RustFS.
 
 ## Architecture Diagram
 
@@ -64,7 +66,7 @@
                                 persist metadata | location / camera / thermal
                                                  v
                                           +--------------+
-                                          | MinIO / S3   |
+                                          | RustFS / S3  |
                                           | recordings   |
                                           +------+-------+
                                                  |
@@ -150,7 +152,7 @@
 Local:
   docker-compose.yml
     -> postgres
-    -> minio
+    -> rustfs
     -> livekit
     -> coturn
     -> backend

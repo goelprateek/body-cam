@@ -211,6 +211,8 @@ public class SessionRecordingExportService {
             recordingMap.put("capturedAt", recording.getMetadata() != null ? recording.getMetadata().getCapturedAt() : null);
             recordingMap.put("sessionElapsedStartMs", recording.getMetadata() != null ? recording.getMetadata().getSessionElapsedStartMs() : null);
             recordingMap.put("sessionElapsedEndMs", recording.getMetadata() != null ? recording.getMetadata().getSessionElapsedEndMs() : null);
+            recordingMap.put("cameraFacing", recording.getMetadata() != null ? recording.getMetadata().getCameraFacing() : null);
+            recordingMap.put("sensorPayload", recording.getMetadata() != null ? recording.getMetadata().getSensorPayload() : null);
             return recordingMap;
         }).toList());
 
