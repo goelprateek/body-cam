@@ -3,6 +3,7 @@ package com.kriyanshtech.bodycam
 import android.content.Context
 import android.graphics.Bitmap
 import android.hardware.camera2.CaptureRequest
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.net.ConnectivityManager
 import android.net.Network
@@ -59,11 +60,17 @@ import com.kriyanshtech.bodycam.capture.LightingScenario
 import com.kriyanshtech.bodycam.capture.LowLightPolicyResolver
 import com.kriyanshtech.bodycam.capture.LowLightResolution
 import com.kriyanshtech.bodycam.hardware.DeviceHardwareManager
+import com.twilio.audioswitch.AudioDevice
+import io.livekit.android.AudioOptions
+import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
+import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
 import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.video.BitmapFrameCapturer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -109,6 +116,7 @@ class LiveCaptureManager(
 
     private var previewView: PreviewView? = null
     private var room: Room? = null
+    private var audioSwitchHandler: AudioSwitchHandler? = null
     private var cameraProvider: ProcessCameraProvider? = null
     private var boundCamera: Camera? = null
     private var videoCapture: VideoCapture<Recorder>? = null
@@ -284,7 +292,10 @@ class LiveCaptureManager(
         localVideoTrack?.stop()
         localVideoTrack = null
         room?.disconnect()
+        runCatching { room?.release() }
         room = null
+        runCatching { audioSwitchHandler?.stop() }
+        audioSwitchHandler = null
         videoCapturer = null
         unregisterAdaptiveCallbacks()
         recycleQueuedLiveKitFrames()
@@ -356,8 +367,18 @@ class LiveCaptureManager(
                         syncStatus = "Local recording started; connecting to server..."
                     )
 
-                    // 2. Initialize LiveKit Room
-                    val currentRoom = LiveKit.create(appContext)
+                    // 2. Initialize LiveKit Room with loudspeaker-preferred routing for bodycam voice playback
+                    val handler = createBodycamAudioHandler()
+                    audioSwitchHandler = handler
+                    val currentRoom = LiveKit.create(
+                        appContext = appContext,
+                        overrides = LiveKitOverrides(
+                            audioOptions = AudioOptions(
+                                audioOutputType = AudioType.CallAudioType(),
+                                audioHandler = handler
+                            )
+                        )
+                    )
                     room = currentRoom
                     launchRoomEvents(currentRoom)
 
@@ -369,6 +390,7 @@ class LiveCaptureManager(
                         "Connecting to LiveKit rawUrl=${config.liveKitUrl} normalizedUrl=$wsUrl backendUrl=${config.backendUrl}"
                     )
                     currentRoom.connect(wsUrl, config.token)
+                    ensureBodycamSpeakerRouting("room_connected")
 
                     // 4. Setup and publish video track
                     val localParticipant = currentRoom.localParticipant
@@ -820,6 +842,40 @@ class LiveCaptureManager(
         )
     }
 
+    private fun createBodycamAudioHandler(): AudioSwitchHandler {
+        return AudioSwitchHandler(appContext).apply {
+            preferredDeviceList = listOf(
+                AudioDevice.BluetoothHeadset::class.java,
+                AudioDevice.WiredHeadset::class.java,
+                AudioDevice.Speakerphone::class.java,
+                AudioDevice.Earpiece::class.java
+            )
+            audioMode = AudioManager.MODE_IN_COMMUNICATION
+            manageAudioFocus = true
+            forceHandleAudioRouting = true
+        }
+    }
+
+    private fun ensureBodycamSpeakerRouting(reason: String) {
+        val handler = audioSwitchHandler ?: return
+        runCatching {
+            val available = handler.availableAudioDevices
+            val selected = handler.selectedAudioDevice
+            val speaker = available.filterIsInstance<AudioDevice.Speakerphone>().firstOrNull()
+            val shouldPreferSpeaker =
+                selected !is AudioDevice.BluetoothHeadset && selected !is AudioDevice.WiredHeadset
+            if (shouldPreferSpeaker && speaker != null && selected !is AudioDevice.Speakerphone) {
+                handler.selectDevice(speaker)
+            }
+            android.util.Log.i(
+                "LiveCaptureManager",
+                "Audio routing check ($reason): selected=${handler.selectedAudioDevice?.name ?: "none"} available=${available.joinToString { it.name }}"
+            )
+        }.onFailure { error ->
+            android.util.Log.w("LiveCaptureManager", "Failed to enforce speaker audio routing ($reason): ${error.message}")
+        }
+    }
+
     private fun launchRoomEvents(currentRoom: Room) {
         captureScope.launch {
             currentRoom.events.collect { event ->
@@ -830,6 +886,29 @@ class LiveCaptureManager(
 
                     is RoomEvent.Reconnected -> {
                         _state.value = _state.value.copy(streamStatus = "Reconnected")
+                        ensureBodycamSpeakerRouting("room_reconnected")
+                    }
+
+                    is RoomEvent.TrackSubscribed -> {
+                        val track = event.track
+                        if (track is RemoteAudioTrack) {
+                            track.enabled = true
+                            runCatching { track.setVolume(1.0) }
+                            ensureBodycamSpeakerRouting("remote_audio_subscribed")
+                            android.util.Log.i(
+                                "LiveCaptureManager",
+                                "Subscribed to remote audio track participant=${event.participant.name ?: event.participant.identity} sid=${event.publication.sid}"
+                            )
+                        }
+                    }
+
+                    is RoomEvent.TrackUnsubscribed -> {
+                        if (event.track is RemoteAudioTrack) {
+                            android.util.Log.i(
+                                "LiveCaptureManager",
+                                "Remote audio track unsubscribed participant=${event.participant.name ?: event.participant.identity}"
+                            )
+                        }
                     }
 
                     is RoomEvent.Disconnected -> {
@@ -838,6 +917,8 @@ class LiveCaptureManager(
                         localVideoTrack?.stop()
                         localVideoTrack = null
                         room = null
+                        runCatching { audioSwitchHandler?.stop() }
+                        audioSwitchHandler = null
                         videoCapturer = null
                         _state.value = _state.value.copy(
                             isStreaming = false,

@@ -17,6 +17,10 @@ class BootCompletedReceiver : BroadcastReceiver() {
             Log.d(TAG, "Ignoring $action because kiosk auto-launch is disabled for this build")
             return
         }
+        if (KioskManager.isMainActivityResumed) {
+            Log.d(TAG, "MainActivity already active on $action; skipping duplicate launch")
+            return
+        }
         Log.i(TAG, "Received $action; launching BodyCam in kiosk mode")
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             addFlags(

@@ -98,9 +98,11 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        KioskManager.applyKioskIfRequired(this, DeviceHardwareManager.getInstance(this))
+        KioskManager.prepareWindowForKiosk(this, DeviceHardwareManager.getInstance(this))
         viewModel.bindPreview(binding.previewView)
-        requestNeededPermissions()
+        if (!KioskManager.isDeviceOwner(this)) {
+            requestNeededPermissions()
+        }
         bindActions()
         observeState()
         handleIncomingIntent(intent)
@@ -108,13 +110,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        KioskManager.applyKioskIfRequired(this, DeviceHardwareManager.getInstance(this))
+        KioskManager.isMainActivityResumed = true
+        KioskManager.applyKioskOnResume(this, DeviceHardwareManager.getInstance(this)) {
+            if (!isFinishing && !isDestroyed) {
+                requestNeededPermissions()
+            }
+        }
+    }
+
+    override fun onPause() {
+        KioskManager.isMainActivityResumed = false
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            KioskManager.applyKioskIfRequired(this, DeviceHardwareManager.getInstance(this))
+            KioskManager.reapplyImmersiveIfRequired(this, DeviceHardwareManager.getInstance(this))
         }
     }
 

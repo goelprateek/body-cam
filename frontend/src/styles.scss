@@ -1209,3 +1209,105 @@ html, body, .mat-typography,
   padding: 0 !important;
   border-radius: 20px !important;
 }
+
+.audio-settings-menu.mat-mdc-menu-panel {
+  min-width: 300px !important;
+  max-width: 360px !important;
+  padding: 6px 0 !important;
+}
+
+.audio-menu-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px 4px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.audio-menu-section-count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  font-size: 0.7rem;
+}
+
+.audio-menu-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  margin: 4px 10px 8px;
+  padding: 0.65rem 0.8rem;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: var(--ink);
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.audio-menu-alert .mat-icon {
+  color: #d97706;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.audio-menu-alert-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.audio-menu-alert-copy strong {
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+
+.audio-menu-empty {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 10px 16px;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
+.audio-menu-empty .mat-icon {
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+}
+
+.audio-menu-device-label {
+  display: block;
+  max-width: 245px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audio-menu-item-active {
+  color: var(--brand-dark) !important;
+  font-weight: 700 !important;
+  background: rgba(97, 183, 72, 0.08) !important;
+}
+
+:root.dark-theme .audio-menu-item-active {
+  color: #a6e38f !important;
+  background: rgba(97, 183, 72, 0.16) !important;
+}
+
+.audio-menu-action {
+  color: var(--brand-dark) !important;
+  font-weight: 700 !important;
+}
+
+:root.dark-theme .audio-menu-action {
+  color: #a6e38f !important;
+}

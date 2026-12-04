@@ -21,7 +21,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { MatMenuModule } from '@angular/material/menu';
+import { MatMenuModule, MatMenuTrigger } from '@angular/material/menu';
 import { LiveRoomRemoteParticipant, LiveRoomService } from './live-room.service';
 import { OperatorApiService } from './operator-api.service';
 import { SessionInviteResponse, SessionInviteRole, SessionResponse } from './operator.models';
@@ -58,6 +58,7 @@ export class OperationsPageComponent implements AfterViewInit, OnDestroy {
   private readonly audioElements = new Map<string, HTMLAudioElement>();
 
   @ViewChild('viewerStageHost') private viewerStageHost?: ElementRef<HTMLDivElement>;
+  @ViewChild('audioSettingsTrigger') private audioSettingsTrigger?: MatMenuTrigger;
   @ViewChildren('participantVideoHost') private participantVideoHosts?: QueryList<ElementRef<HTMLDivElement>>;
   @ViewChildren('participantAudioHost') private participantAudioHosts?: QueryList<ElementRef<HTMLDivElement>>;
 
@@ -137,6 +138,66 @@ export class OperationsPageComponent implements AfterViewInit, OnDestroy {
     return `${count} participant${count === 1 ? '' : 's'} joined`;
   });
   readonly hasAnyVideoTrack = computed(() => this.liveRoom.remoteParticipants().some((participant) => !!participant.videoTrack));
+  readonly isMicUnavailable = computed(
+    () =>
+      !this.liveRoom.audioDevicesSupported() ||
+      !this.liveRoom.micAvailable() ||
+      this.liveRoom.micPermissionState() === 'denied'
+  );
+  readonly voiceButtonIcon = computed(() =>
+    this.liveRoom.micEnabled() && !this.isMicUnavailable() ? 'mic' : 'mic_off'
+  );
+  readonly voiceButtonLabel = computed(() => {
+    if (this.liveRoom.micBusy()) {
+      return 'Updating...';
+    }
+    if (!this.liveRoom.audioDevicesSupported()) {
+      return 'Mic Unsupported';
+    }
+    if (this.liveRoom.micPermissionState() === 'denied') {
+      return 'Mic Blocked';
+    }
+    if (!this.liveRoom.micAvailable()) {
+      return 'No Mic';
+    }
+    if (this.liveRoom.micEnabled()) {
+      return 'Voice Live';
+    }
+    return this.liveRoom.isConnected() ? 'Voice Off' : 'Mic Ready';
+  });
+  readonly voiceButtonTooltip = computed(() => {
+    if (this.isMicUnavailable()) {
+      return (
+        this.liveRoom.micUnavailableReason() ||
+        'Microphone unavailable. Open audio settings to check devices.'
+      );
+    }
+    if (!this.liveRoom.isConnected()) {
+      return 'Join a live session to talk to the bodycam';
+    }
+    return this.liveRoom.micEnabled()
+      ? 'Mute operator microphone (voice is live on bodycam)'
+      : 'Turn on operator microphone to talk to the bodycam';
+  });
+  readonly selectedMicLabel = computed(() => {
+    const selectedId = this.liveRoom.selectedAudioInputId();
+    const match = this.liveRoom
+      .audioInputDevices()
+      .find((device) => device.deviceId === selectedId);
+    return match?.label ?? 'No microphone detected';
+  });
+  readonly selectedSpeakerLabel = computed(() => {
+    const selectedId = this.liveRoom.selectedAudioOutputId();
+    const match = this.liveRoom
+      .audioOutputDevices()
+      .find((device) => device.deviceId === selectedId);
+    return match?.label ?? 'System Default Speaker';
+  });
+  readonly hasGenericMicLabels = computed(() =>
+    this.liveRoom
+      .audioInputDevices()
+      .some((device) => !device.deviceId || /^Default Microphone$|^Microphone \d+$/.test(device.label))
+  );
   readonly captionsAvailable = signal(false);
   readonly viewerAspectMode = signal<ViewerAspectMode>('cover');
   readonly viewerAspectIndicatorVisible = signal(false);
@@ -151,6 +212,17 @@ export class OperationsPageComponent implements AfterViewInit, OnDestroy {
       () => {
         const participants = this.liveRoom.remoteParticipants();
         queueMicrotask(() => this.renderRemoteParticipants(participants));
+      },
+      { injector: this.injector }
+    );
+
+    effect(
+      () => {
+        const muted = this.liveRoom.speakerMuted();
+        const sinkId = this.liveRoom.selectedAudioOutputId();
+        for (const element of this.audioElements.values()) {
+          this.applyAudioOutputSettings(element, muted, sinkId);
+        }
       },
       { injector: this.injector }
     );
@@ -265,6 +337,96 @@ export class OperationsPageComponent implements AfterViewInit, OnDestroy {
     }
   }
 
+  async onVoiceToggleClick(): Promise<void> {
+    if (this.isMicUnavailable()) {
+      await this.liveRoom.refreshAudioDevices(false);
+      if (this.isMicUnavailable()) {
+        this.audioSettingsTrigger?.openMenu();
+        this.snackBar.open(
+          this.liveRoom.micUnavailableReason() ||
+            'No microphone available. Check audio settings.',
+          'Close',
+          { duration: 4000 }
+        );
+        return;
+      }
+    }
+
+    if (!this.liveRoom.isConnected()) {
+      this.snackBar.open(
+        'Join a live session first to talk to the bodycam.',
+        'Close',
+        { duration: 3500 }
+      );
+      return;
+    }
+
+    const updated = await this.liveRoom.toggleMicrophone();
+    if (!updated && this.liveRoom.micError()) {
+      this.snackBar.open(this.liveRoom.micError()!, 'Close', { duration: 4500 });
+    }
+  }
+
+  async onRequestMicPermission(): Promise<void> {
+    await this.liveRoom.refreshAudioDevices(true);
+    if (this.liveRoom.micPermissionState() === 'denied') {
+      this.snackBar.open(
+        'Microphone permission is blocked in browser site settings.',
+        'Close',
+        { duration: 4500 }
+      );
+    } else if (!this.liveRoom.micAvailable()) {
+      this.snackBar.open(
+        this.liveRoom.micUnavailableReason() || 'No microphone detected.',
+        'Close',
+        { duration: 4000 }
+      );
+    } else {
+      this.snackBar.open('Microphone ready.', 'Close', { duration: 2500 });
+    }
+  }
+
+  async onRefreshAudioDevices(): Promise<void> {
+    await this.liveRoom.refreshAudioDevices(false);
+    const micCount = this.liveRoom.audioInputDevices().length;
+    this.snackBar.open(
+      micCount === 0
+        ? 'No microphone detected.'
+        : `Detected ${micCount} microphone${micCount === 1 ? '' : 's'}.`,
+      'Close',
+      { duration: 3000 }
+    );
+  }
+
+  async onSelectAudioInput(deviceId: string): Promise<void> {
+    await this.liveRoom.selectAudioInput(deviceId);
+  }
+
+  async onSelectAudioOutput(deviceId: string): Promise<void> {
+    await this.liveRoom.selectAudioOutput(deviceId);
+  }
+
+  async onToggleAudioProcessing(
+    setting: 'echoCancellation' | 'noiseSuppression' | 'autoGainControl',
+    event: Event
+  ): Promise<void> {
+    event.stopPropagation();
+    const nextValue = !this.liveRoom[setting]();
+    await this.liveRoom.updateAudioProcessing({ [setting]: nextValue });
+  }
+
+  onToggleSpeakerMute(event?: Event): void {
+    event?.stopPropagation();
+    this.liveRoom.toggleSpeakerMute();
+    if (!this.liveRoom.speakerMuted() && this.liveRoom.audioPlaybackBlocked()) {
+      void this.liveRoom.resumeAudioPlayback();
+    }
+  }
+
+  async onResumeAudioPlayback(): Promise<void> {
+    await this.liveRoom.resumeAudioPlayback();
+  }
+
   captionControlLabel(): string {
     return this.captionsAvailable() ? 'Captions available' : 'Live captions not available yet';
   }
@@ -345,6 +507,7 @@ export class OperationsPageComponent implements AfterViewInit, OnDestroy {
     try {
       const tokenResponse = await this.api.createJoinToken(session.id, participantName);
       await this.liveRoom.connect(session.id, participantName, tokenResponse);
+      await this.liveRoom.resumeAudioPlayback();
     } catch (error) {
       this.pageError.set(this.api.explainError(error));
     } finally {
@@ -607,8 +770,30 @@ export class OperationsPageComponent implements AfterViewInit, OnDestroy {
 
     const element = participant.audioTrack.attach() as HTMLAudioElement;
     element.autoplay = true;
+    this.applyAudioOutputSettings(
+      element,
+      this.liveRoom.speakerMuted(),
+      this.liveRoom.selectedAudioOutputId()
+    );
     host.appendChild(element);
     this.audioElements.set(participant.id, element);
+  }
+
+  private applyAudioOutputSettings(
+    element: HTMLAudioElement,
+    muted: boolean,
+    sinkId: string
+  ): void {
+    element.muted = muted;
+    if (!sinkId) {
+      return;
+    }
+    const audioWithSink = element as HTMLAudioElement & {
+      setSinkId?: (id: string) => Promise<void>;
+    };
+    if (typeof audioWithSink.setSinkId === 'function') {
+      void audioWithSink.setSinkId(sinkId).catch(() => undefined);
+    }
   }
 
   private findParticipantHost(

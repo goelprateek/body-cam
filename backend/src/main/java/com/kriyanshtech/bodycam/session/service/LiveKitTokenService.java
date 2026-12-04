@@ -14,6 +14,8 @@ import org.springframework.stereotype.Service;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -31,13 +33,24 @@ public class LiveKitTokenService {
     public String createJoinToken(String participantName, String roomName, String participantRole) {
         Instant now = Instant.now();
         Instant expiry = now.plus(8, ChronoUnit.HOURS);
-        boolean canPublish = "WORKER".equals(participantRole) || "BROWSER".equals(participantRole);
+        boolean isOperator = "OPERATOR".equals(participantRole);
+        boolean canPublish = "WORKER".equals(participantRole) || "BROWSER".equals(participantRole) || isOperator;
+        Map<String, Object> videoGrant = new LinkedHashMap<>();
+        videoGrant.put("room", roomName);
+        videoGrant.put("roomJoin", true);
+        videoGrant.put("canPublish", canPublish);
+        videoGrant.put("canSubscribe", true);
+        videoGrant.put("canPublishData", true);
+        if (isOperator) {
+            videoGrant.put("canPublishSources", List.of("microphone"));
+        }
         log.info(
-                "Preparing LiveKit token claims roomName={} participantName={} participantRole={} canPublish={} expiresAt={}",
+                "Preparing LiveKit token claims roomName={} participantName={} participantRole={} canPublish={} canPublishSources={} expiresAt={}",
                 roomName,
                 participantName,
                 participantRole,
                 canPublish,
+                videoGrant.getOrDefault("canPublishSources", "all"),
                 expiry
         );
 
@@ -47,13 +60,7 @@ public class LiveKitTokenService {
                 .issueTime(java.util.Date.from(now))
                 .expirationTime(java.util.Date.from(expiry))
                 .claim("name", participantName)
-                .claim("video", Map.of(
-                        "room", roomName,
-                        "roomJoin", true,
-                        "canPublish", canPublish,
-                        "canSubscribe", true,
-                        "canPublishData", true
-                ))
+                .claim("video", videoGrant)
                 .build();
 
         SignedJWT signedJwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claimsSet);

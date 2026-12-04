@@ -12,12 +12,16 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.kriyanshtech.bodycam.BuildConfig
 import com.kriyanshtech.bodycam.MainActivity
 import com.kriyanshtech.bodycam.hardware.DeviceHardwareManager
+import java.lang.ref.WeakReference
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 object KioskPolicy {
     fun isKioskApplicable(
@@ -77,24 +81,33 @@ data class KioskDiagnostics(
     val flavorEnabled: Boolean,
     val deviceOwner: Boolean,
     val defaultHome: Boolean,
+    val lockTaskPermitted: Boolean,
     val lockTaskActive: Boolean,
     val adminBypassActive: Boolean,
-    val enforced: Boolean
+    val enforced: Boolean,
+    val lastPolicyError: String?
 ) {
     fun toReportText(): String = buildString {
         appendLine("--- Kiosk & Launcher ---")
         appendLine("Flavor Kiosk Enabled: $flavorEnabled")
         appendLine("Device Owner Provisioned: $deviceOwner")
         appendLine("Default Home Launcher: $defaultHome")
+        appendLine("Lock Task Permitted: $lockTaskPermitted")
         appendLine("Lock Task Active: $lockTaskActive")
         appendLine("Admin Bypass Active: $adminBypassActive")
-        append("Kiosk Mode Enforced: $enforced")
+        appendLine("Kiosk Mode Enforced: $enforced")
+        append("Last Policy Error: ${lastPolicyError ?: "None"}")
     }
 }
 
 object KioskManager {
 
     private const val TAG = "KioskManager"
+
+    private val kioskExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+
+    @Volatile
+    var isMainActivityResumed: Boolean = false
 
     @Volatile
     private var adminBypassActive: Boolean = false
@@ -107,6 +120,17 @@ object KioskManager {
 
     @Volatile
     private var immersiveBarsHidden: Boolean = false
+
+    @Volatile
+    private var lastPolicyError: String? = null
+
+    fun runBackground(task: () -> Unit) {
+        kioskExecutor.execute {
+            runCatching(task).onFailure { error ->
+                Log.w(TAG, "Background kiosk task failed (${error.javaClass.simpleName}): ${error.message}", error)
+            }
+        }
+    }
 
     fun isDeviceOwner(context: Context): Boolean {
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
@@ -122,6 +146,12 @@ object KioskManager {
             context.packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
         }.getOrNull()
         return resolved?.activityInfo?.packageName == context.packageName
+    }
+
+    fun isLockTaskPermitted(context: Context): Boolean {
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+            ?: return false
+        return runCatching { dpm.isLockTaskPermitted(context.packageName) }.getOrDefault(false)
     }
 
     fun isLockTaskActive(context: Context): Boolean {
@@ -156,7 +186,33 @@ object KioskManager {
         )
     }
 
-    fun applyKioskIfRequired(activity: Activity, hardwareManager: DeviceHardwareManager): Boolean {
+    /**
+     * Lightweight UI-only window preparation for Activity.onCreate().
+     * Performs no DevicePolicyManager or OEM PolicyManager IPC on the main thread.
+     */
+    fun prepareWindowForKiosk(activity: Activity, hardwareManager: DeviceHardwareManager) {
+        if (!isKioskEnforced(activity, hardwareManager)) {
+            if (immersiveBarsHidden) {
+                showSystemBars(activity)
+            }
+            return
+        }
+        hideSystemBars(activity)
+        runCatching {
+            activity.setShowWhenLocked(true)
+            activity.setTurnScreenOn(true)
+        }
+    }
+
+    /**
+     * Applies full kiosk mode from Activity.onResume(), offloading DevicePolicyManager and OEM
+     * PolicyManager IPC onto [kioskExecutor] before safely entering Lock Task mode on the UI thread.
+     */
+    fun applyKioskOnResume(
+        activity: Activity,
+        hardwareManager: DeviceHardwareManager,
+        onDeviceOwnerPoliciesReady: (() -> Unit)? = null
+    ): Boolean {
         if (!isKioskEnforced(activity, hardwareManager)) {
             if (immersiveBarsHidden) {
                 showSystemBars(activity)
@@ -169,22 +225,139 @@ object KioskManager {
             activity.setShowWhenLocked(true)
             activity.setTurnScreenOn(true)
         }
+
         if (!oemKioskLocked) {
-            hardwareManager.setKioskMode(true)
             oemKioskLocked = true
+            runBackground {
+                hardwareManager.setKioskMode(true)
+            }
         }
 
         if (isDeviceOwner(activity)) {
-            applyDeviceOwnerPolicies(activity)
-            if (!isLockTaskActive(activity)) {
-                runCatching {
-                    activity.startLockTask()
-                }.onFailure { error ->
-                    Log.w(TAG, "Failed to start LockTask (${error.javaClass.simpleName}): ${error.message}", error)
+            val needsProvision = !deviceOwnerPolicyApplied ||
+                !isLockTaskPermitted(activity) ||
+                !isDefaultHomeLauncher(activity)
+            val activityRef = WeakReference(activity)
+            if (needsProvision) {
+                val appContext = activity.applicationContext
+                runBackground {
+                    provisionDeviceOwnerNow(appContext)
+                    activityRef.get()?.let { targetActivity ->
+                        targetActivity.window?.decorView?.post {
+                            startLockTaskSafely(targetActivity)
+                            onDeviceOwnerPoliciesReady?.invoke()
+                        }
+                    }
+                }
+            } else {
+                activity.window?.decorView?.post {
+                    activityRef.get()?.let { targetActivity ->
+                        startLockTaskSafely(targetActivity)
+                        onDeviceOwnerPoliciesReady?.invoke()
+                    }
                 }
             }
         }
         return true
+    }
+
+    /**
+     * Lightweight UI-only focus handler for Activity.onWindowFocusChanged(true).
+     */
+    fun reapplyImmersiveIfRequired(activity: Activity, hardwareManager: DeviceHardwareManager) {
+        if (isKioskEnforced(activity, hardwareManager)) {
+            hideSystemBars(activity)
+        } else if (immersiveBarsHidden) {
+            showSystemBars(activity)
+        }
+    }
+
+    /**
+     * Applies Device Owner policies with each DPM call isolated so one unsupported OEM restriction
+     * never blocks LockTask whitelisting, Home pinning, or permission grants.
+     * Should be called from a background thread ([kioskExecutor] or `goAsync()`).
+     */
+    fun provisionDeviceOwnerNow(context: Context) {
+        if (!isDeviceOwner(context)) {
+            return
+        }
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+            ?: return
+        val admin = BodyCamDeviceAdminReceiver.getComponentName(context)
+        val errors = mutableListOf<String>()
+
+        runCatching {
+            dpm.setLockTaskPackages(admin, arrayOf(context.packageName))
+        }.onFailure { error ->
+            recordStepError("setLockTaskPackages", error, errors)
+        }
+
+        runCatching {
+            dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
+        }.onFailure { error ->
+            recordStepError("setLockTaskFeatures", error, errors)
+        }
+
+        if (!isDefaultHomeLauncher(context)) {
+            runCatching {
+                val homeFilter = IntentFilter(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    addCategory(Intent.CATEGORY_DEFAULT)
+                }
+                dpm.addPersistentPreferredActivity(
+                    admin,
+                    homeFilter,
+                    ComponentName(context, MainActivity::class.java)
+                )
+            }.onFailure { error ->
+                recordStepError("addPersistentPreferredActivity", error, errors)
+            }
+        }
+
+        runCatching {
+            dpm.setPermissionPolicy(admin, DevicePolicyManager.PERMISSION_POLICY_AUTO_GRANT)
+        }.onFailure { error ->
+            recordStepError("setPermissionPolicy", error, errors)
+        }
+
+        val permissionsToGrant = mutableListOf(
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            permissionsToGrant.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        permissionsToGrant.forEach { permission ->
+            if (ContextCompat.checkSelfPermission(context, permission) != PackageManager.PERMISSION_GRANTED) {
+                runCatching {
+                    dpm.setPermissionGrantState(
+                        admin,
+                        context.packageName,
+                        permission,
+                        DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED
+                    )
+                }.onFailure { error ->
+                    recordStepError("setPermissionGrantState($permission)", error, errors)
+                }
+            }
+        }
+
+        runCatching {
+            dpm.setStatusBarDisabled(admin, true)
+        }.onFailure { error ->
+            recordStepError("setStatusBarDisabled(true)", error, errors)
+        }
+
+        runCatching {
+            dpm.setKeyguardDisabled(admin, true)
+        }.onFailure { error ->
+            recordStepError("setKeyguardDisabled(true)", error, errors)
+        }
+
+        lastPolicyError = if (errors.isEmpty()) null else errors.joinToString("; ")
+        deviceOwnerPolicyApplied = isLockTaskPermitted(context)
     }
 
     fun pauseKioskForAdmin(activity: Activity, hardwareManager: DeviceHardwareManager) {
@@ -199,23 +372,26 @@ object KioskManager {
             Log.w(TAG, "Failed to stop LockTask (${error.javaClass.simpleName}): ${error.message}", error)
         }
 
-        if (isDeviceOwner(activity)) {
-            val dpm = activity.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
-            val admin = BodyCamDeviceAdminReceiver.getComponentName(activity)
-            runCatching {
-                dpm?.setStatusBarDisabled(admin, false)
-            }.onFailure { error ->
-                Log.w(TAG, "Failed to re-enable status bar (${error.javaClass.simpleName}): ${error.message}", error)
-            }
-            runCatching {
-                dpm?.setKeyguardDisabled(admin, false)
-            }.onFailure { error ->
-                Log.w(TAG, "Failed to re-enable keyguard (${error.javaClass.simpleName}): ${error.message}", error)
-            }
-        }
-
-        hardwareManager.setKioskMode(false)
         showSystemBars(activity)
+        val appContext = activity.applicationContext
+        val deviceOwner = isDeviceOwner(appContext)
+        runBackground {
+            if (deviceOwner) {
+                val dpm = appContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                val admin = BodyCamDeviceAdminReceiver.getComponentName(appContext)
+                runCatching {
+                    dpm?.setStatusBarDisabled(admin, false)
+                }.onFailure { error ->
+                    Log.w(TAG, "Failed to re-enable status bar (${error.javaClass.simpleName}): ${error.message}", error)
+                }
+                runCatching {
+                    dpm?.setKeyguardDisabled(admin, false)
+                }.onFailure { error ->
+                    Log.w(TAG, "Failed to re-enable keyguard (${error.javaClass.simpleName}): ${error.message}", error)
+                }
+            }
+            hardwareManager.setKioskMode(false)
+        }
     }
 
     fun releasePersistentHomeAndExit(activity: Activity, hardwareManager: DeviceHardwareManager) {
@@ -250,7 +426,8 @@ object KioskManager {
     fun resumeKiosk(activity: Activity, hardwareManager: DeviceHardwareManager) {
         adminBypassActive = false
         oemKioskLocked = false
-        applyKioskIfRequired(activity, hardwareManager)
+        deviceOwnerPolicyApplied = false
+        applyKioskOnResume(activity, hardwareManager)
     }
 
     fun getDiagnostics(context: Context, hardwareManager: DeviceHardwareManager): KioskDiagnostics {
@@ -260,65 +437,34 @@ object KioskManager {
             flavorEnabled = BuildConfig.KIOSK_MODE_ENABLED,
             deviceOwner = deviceOwner,
             defaultHome = defaultHome,
+            lockTaskPermitted = isLockTaskPermitted(context),
             lockTaskActive = isLockTaskActive(context),
             adminBypassActive = adminBypassActive,
-            enforced = isKioskEnforced(context, hardwareManager)
+            enforced = isKioskEnforced(context, hardwareManager),
+            lastPolicyError = lastPolicyError
         )
     }
 
-    private fun applyDeviceOwnerPolicies(context: Context) {
-        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return
-        val admin = BodyCamDeviceAdminReceiver.getComponentName(context)
-        if (!deviceOwnerPolicyApplied) {
-            val permissionsToGrant = mutableListOf(
-                Manifest.permission.CAMERA,
-                Manifest.permission.RECORD_AUDIO,
-                Manifest.permission.ACCESS_COARSE_LOCATION,
-                Manifest.permission.ACCESS_FINE_LOCATION
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                permissionsToGrant.add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            permissionsToGrant.forEach { permission ->
-                runCatching {
-                    dpm.setPermissionGrantState(
-                        admin,
-                        context.packageName,
-                        permission,
-                        DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED
-                    )
-                }.onFailure { error ->
-                    Log.w(TAG, "Failed to pre-grant $permission (${error.javaClass.simpleName}): ${error.message}", error)
-                }
-            }
-
-            runCatching {
-                dpm.setLockTaskPackages(admin, arrayOf(context.packageName))
-                dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
-                val homeFilter = IntentFilter(Intent.ACTION_MAIN).apply {
-                    addCategory(Intent.CATEGORY_HOME)
-                    addCategory(Intent.CATEGORY_DEFAULT)
-                }
-                dpm.addPersistentPreferredActivity(
-                    admin,
-                    homeFilter,
-                    ComponentName(context, MainActivity::class.java)
-                )
-                dpm.setStatusBarDisabled(admin, true)
-                runCatching {
-                    dpm.setKeyguardDisabled(admin, true)
-                }.onFailure { keyguardError ->
-                    Log.w(TAG, "Failed to disable keyguard (${keyguardError.javaClass.simpleName}): ${keyguardError.message}", keyguardError)
-                }
-                deviceOwnerPolicyApplied = true
-            }.onFailure { error ->
-                Log.w(TAG, "Failed to apply Device Owner policies (${error.javaClass.simpleName}): ${error.message}", error)
-            }
-        } else {
-            runCatching {
-                dpm.setStatusBarDisabled(admin, true)
-            }
+    private fun startLockTaskSafely(activity: Activity) {
+        if (adminBypassActive || activity.isFinishing || activity.isDestroyed || !isMainActivityResumed) {
+            return
         }
+        if (!isLockTaskPermitted(activity) || isLockTaskActive(activity)) {
+            return
+        }
+        runCatching {
+            activity.startLockTask()
+        }.onFailure { error ->
+            val msg = "startLockTask: ${error.javaClass.simpleName}: ${error.message}"
+            lastPolicyError = msg
+            Log.w(TAG, "Failed to start LockTask ($msg)", error)
+        }
+    }
+
+    private fun recordStepError(step: String, error: Throwable, errors: MutableList<String>) {
+        val detail = "$step=${error.javaClass.simpleName}: ${error.message ?: "failed"}"
+        errors.add(detail)
+        Log.w(TAG, "Device Owner step failed: $detail", error)
     }
 
     private fun hideSystemBars(activity: Activity) {
