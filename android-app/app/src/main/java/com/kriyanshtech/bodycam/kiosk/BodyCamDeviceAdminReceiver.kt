@@ -5,12 +5,36 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.kriyanshtech.bodycam.MainActivity
 
 class BodyCamDeviceAdminReceiver : DeviceAdminReceiver() {
 
     override fun onEnabled(context: Context, intent: Intent) {
         super.onEnabled(context, intent)
-        Log.i(TAG, "Device admin enabled for ${context.packageName}")
+        Log.i(TAG, "Device admin enabled for ${context.packageName}; provisioning kiosk policies")
+        val appContext = context.applicationContext
+        val pendingResult = goAsync()
+        KioskManager.runBackground {
+            try {
+                KioskManager.provisionDeviceOwnerNow(appContext)
+                if (KioskManager.isDeviceOwner(appContext) && !KioskManager.isMainActivityResumed) {
+                    val launchIntent = Intent(appContext, MainActivity::class.java).apply {
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        )
+                    }
+                    runCatching {
+                        appContext.startActivity(launchIntent)
+                    }.onFailure { error ->
+                        Log.w(TAG, "Unable to launch MainActivity after provisioning: ${error.message}")
+                    }
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 
     override fun onLockTaskModeEntering(context: Context, intent: Intent, pkg: String) {

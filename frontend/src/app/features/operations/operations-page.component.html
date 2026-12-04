@@ -187,6 +187,163 @@
           </div>
         </div>
         <div class="viewer-status">
+          <div
+            class="voice-control-split"
+            [class.voice-split-live]="liveRoom.micEnabled() && !isMicUnavailable()"
+            [class.voice-split-muted]="!liveRoom.micEnabled() && !isMicUnavailable() && liveRoom.isConnected()"
+            [class.voice-split-unavailable]="isMicUnavailable()"
+            [class.voice-split-speaking]="liveRoom.isLocalSpeaking()"
+          >
+            <button
+              type="button"
+              class="voice-main-btn"
+              (click)="onVoiceToggleClick()"
+              [disabled]="liveRoom.micBusy()"
+              [matTooltip]="voiceButtonTooltip()"
+              [attr.aria-label]="voiceButtonLabel()"
+              [attr.aria-pressed]="liveRoom.micEnabled() && !isMicUnavailable()"
+            >
+              <span class="voice-icon-wrap">
+                <mat-icon>{{ voiceButtonIcon() }}</mat-icon>
+                @if (isMicUnavailable()) {
+                  <span class="voice-warning-badge" aria-hidden="true">!</span>
+                }
+              </span>
+              <span class="voice-btn-label">{{ voiceButtonLabel() }}</span>
+            </button>
+            <button
+              type="button"
+              class="voice-settings-btn"
+              #audioSettingsTrigger="matMenuTrigger"
+              [matMenuTriggerFor]="audioSettingsMenu"
+              matTooltip="Configure microphone, speaker, and audio clarity"
+              aria-label="Audio settings"
+            >
+              <mat-icon>keyboard_arrow_down</mat-icon>
+            </button>
+          </div>
+
+          <mat-menu #audioSettingsMenu="matMenu" class="premium-menu audio-settings-menu" xPosition="before">
+            @if (isMicUnavailable() || liveRoom.micError()) {
+              <div class="audio-menu-alert" (click)="$event.stopPropagation()">
+                <mat-icon>warning</mat-icon>
+                <div class="audio-menu-alert-copy">
+                  <strong>{{ liveRoom.micPermissionState() === 'denied' ? 'Microphone Blocked' : 'Microphone Unavailable' }}</strong>
+                  <span>{{ liveRoom.micError() || liveRoom.micUnavailableReason() }}</span>
+                </div>
+              </div>
+              @if (liveRoom.audioDevicesSupported() && liveRoom.micPermissionState() !== 'granted') {
+                <button mat-menu-item type="button" class="custom-menu-item audio-menu-action" (click)="onRequestMicPermission()">
+                  <mat-icon>mic</mat-icon>
+                  <span>Allow Microphone Access</span>
+                </button>
+              }
+              <mat-divider></mat-divider>
+            }
+
+            <div class="audio-menu-section-title" (click)="$event.stopPropagation()">
+              <span>Microphone</span>
+              <span class="audio-menu-section-count">{{ liveRoom.audioInputDevices().length }}</span>
+            </div>
+
+            @for (device of liveRoom.audioInputDevices(); track device.deviceId || $index) {
+              <button
+                mat-menu-item
+                type="button"
+                class="custom-menu-item audio-menu-device-item"
+                [class.audio-menu-item-active]="device.deviceId === liveRoom.selectedAudioInputId()"
+                (click)="onSelectAudioInput(device.deviceId)"
+              >
+                <mat-icon>{{ device.deviceId === liveRoom.selectedAudioInputId() ? 'check' : 'mic' }}</mat-icon>
+                <span class="audio-menu-device-label">{{ device.label }}</span>
+              </button>
+            } @empty {
+              <div class="audio-menu-empty" (click)="$event.stopPropagation()">
+                <mat-icon>mic_off</mat-icon>
+                <span>No microphone detected</span>
+              </div>
+            }
+
+            @if (liveRoom.audioDevicesSupported() && liveRoom.audioInputDevices().length && liveRoom.micPermissionState() === 'prompt' && hasGenericMicLabels()) {
+              <button mat-menu-item type="button" class="custom-menu-item audio-menu-action" (click)="onRequestMicPermission()">
+                <mat-icon>lock_open</mat-icon>
+                <span>Show Microphone Names</span>
+              </button>
+            }
+
+            <mat-divider></mat-divider>
+
+            <div class="audio-menu-section-title" (click)="$event.stopPropagation()">
+              <span>Speaker &amp; Bodycam Audio</span>
+            </div>
+
+            <button
+              mat-menu-item
+              type="button"
+              class="custom-menu-item"
+              (click)="onToggleSpeakerMute($event)"
+            >
+              <mat-icon>{{ liveRoom.speakerMuted() ? 'volume_off' : 'volume_up' }}</mat-icon>
+              <span>{{ liveRoom.speakerMuted() ? 'Unmute Incoming Audio' : 'Mute Incoming Audio' }}</span>
+            </button>
+
+            @if (liveRoom.speakerSelectionSupported() && liveRoom.audioOutputDevices().length) {
+              @for (device of liveRoom.audioOutputDevices(); track device.deviceId || $index) {
+                <button
+                  mat-menu-item
+                  type="button"
+                  class="custom-menu-item audio-menu-device-item"
+                  [class.audio-menu-item-active]="device.deviceId === liveRoom.selectedAudioOutputId()"
+                  (click)="onSelectAudioOutput(device.deviceId)"
+                >
+                  <mat-icon>{{ device.deviceId === liveRoom.selectedAudioOutputId() ? 'check' : 'speaker' }}</mat-icon>
+                  <span class="audio-menu-device-label">{{ device.label }}</span>
+                </button>
+              }
+            }
+
+            <mat-divider></mat-divider>
+
+            <div class="audio-menu-section-title" (click)="$event.stopPropagation()">
+              <span>Audio Clarity</span>
+            </div>
+
+            <button
+              mat-menu-item
+              type="button"
+              class="custom-menu-item"
+              (click)="onToggleAudioProcessing('echoCancellation', $event)"
+            >
+              <mat-icon>{{ liveRoom.echoCancellation() ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
+              <span>Echo Cancellation</span>
+            </button>
+            <button
+              mat-menu-item
+              type="button"
+              class="custom-menu-item"
+              (click)="onToggleAudioProcessing('noiseSuppression', $event)"
+            >
+              <mat-icon>{{ liveRoom.noiseSuppression() ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
+              <span>Noise Suppression</span>
+            </button>
+            <button
+              mat-menu-item
+              type="button"
+              class="custom-menu-item"
+              (click)="onToggleAudioProcessing('autoGainControl', $event)"
+            >
+              <mat-icon>{{ liveRoom.autoGainControl() ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
+              <span>Auto Gain Control</span>
+            </button>
+
+            <mat-divider></mat-divider>
+
+            <button mat-menu-item type="button" class="custom-menu-item" (click)="onRefreshAudioDevices()">
+              <mat-icon>refresh</mat-icon>
+              <span>Refresh Audio Devices</span>
+            </button>
+          </mat-menu>
+
           <span class="viewer-participant-count">
             <mat-icon>groups</mat-icon>
             {{ remoteParticipantLabel() }}
@@ -200,6 +357,21 @@
 
       @if (liveRoom.error()) {
         <div class="notice notice-error">{{ liveRoom.error() }}</div>
+      }
+      @if (liveRoom.micError()) {
+        <div class="notice notice-error voice-notice">
+          <mat-icon>mic_off</mat-icon>
+          <span>{{ liveRoom.micError() }}</span>
+        </div>
+      }
+      @if (liveRoom.audioPlaybackBlocked()) {
+        <div class="notice voice-playback-notice">
+          <span>Browser paused incoming bodycam audio. Click Enable Audio to listen.</span>
+          <button mat-stroked-button type="button" (click)="onResumeAudioPlayback()">
+            <mat-icon>volume_up</mat-icon>
+            Enable Audio
+          </button>
+        </div>
       }
 
       @if (sharePanelSession(); as shareSession) {
@@ -465,6 +637,46 @@
               <span>{{ hasAnyVideoTrack() ? 'LIVE MEDIA READY' : 'WAITING FOR LIVE MEDIA' }}</span>
             </div>
             <div class="viewer-control-group">
+              <div
+                class="voice-overlay-split"
+                [class.voice-split-live]="liveRoom.micEnabled() && !isMicUnavailable()"
+                [class.voice-split-muted]="!liveRoom.micEnabled() && !isMicUnavailable() && liveRoom.isConnected()"
+                [class.voice-split-unavailable]="isMicUnavailable()"
+              >
+                <button
+                  mat-icon-button
+                  type="button"
+                  class="viewer-control-btn voice-overlay-btn"
+                  (click)="onVoiceToggleClick()"
+                  [disabled]="liveRoom.micBusy()"
+                  [matTooltip]="voiceButtonTooltip()"
+                >
+                  <span class="voice-icon-wrap">
+                    <mat-icon>{{ voiceButtonIcon() }}</mat-icon>
+                    @if (isMicUnavailable()) {
+                      <span class="voice-warning-badge" aria-hidden="true">!</span>
+                    }
+                  </span>
+                </button>
+                <button
+                  mat-icon-button
+                  type="button"
+                  class="viewer-control-btn voice-overlay-chevron"
+                  [matMenuTriggerFor]="audioSettingsMenu"
+                  matTooltip="Audio settings"
+                >
+                  <mat-icon>keyboard_arrow_up</mat-icon>
+                </button>
+              </div>
+              <button
+                mat-icon-button
+                type="button"
+                class="viewer-control-btn"
+                (click)="onToggleSpeakerMute()"
+                [matTooltip]="liveRoom.speakerMuted() ? 'Unmute bodycam audio' : 'Mute bodycam audio'"
+              >
+                <mat-icon>{{ liveRoom.speakerMuted() ? 'volume_off' : 'volume_up' }}</mat-icon>
+              </button>
               @if (overlayParticipants().length) {
                 <button
                   mat-icon-button
