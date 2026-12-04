@@ -94,4 +94,36 @@
         <item name="android:textSize">12sp</item>
         <item name="android:textStyle">bold</item>
     </style>
+
+    <style name="Widget.BodyCam.KioskTextInputLayout" parent="Widget.Material3.TextInputLayout.OutlinedBox">
+        <item name="boxBackgroundColor">#1FFFFFFF</item>
+        <item name="boxStrokeColor">#59FFFFFF</item>
+        <item name="boxStrokeWidth">1dp</item>
+        <item name="boxStrokeWidthFocused">2dp</item>
+        <item name="boxCornerRadiusTopStart">12dp</item>
+        <item name="boxCornerRadiusTopEnd">12dp</item>
+        <item name="boxCornerRadiusBottomStart">12dp</item>
+        <item name="boxCornerRadiusBottomEnd">12dp</item>
+        <item name="android:textColorHint">#B3FFFFFF</item>
+        <item name="hintTextColor">@color/brand_primary_soft</item>
+        <item name="endIconTint">#CCFFFFFF</item>
+        <item name="errorTextColor">#FF8A80</item>
+    </style>
+
+    <style name="ThemeOverlay.BodyCam.BottomSheetDialog" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/Widget.BodyCam.BottomSheetModal</item>
+    </style>
+
+    <style name="Widget.BodyCam.BottomSheetModal" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="backgroundTint">@color/card_background</item>
+        <item name="shapeAppearanceOverlay">@style/ShapeAppearanceOverlay.BodyCam.BottomSheet</item>
+    </style>
+
+    <style name="ShapeAppearanceOverlay.BodyCam.BottomSheet" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSizeTopLeft">24dp</item>
+        <item name="cornerSizeTopRight">24dp</item>
+        <item name="cornerSizeBottomLeft">0dp</item>
+        <item name="cornerSizeBottomRight">0dp</item>
+    </style>
 </resources>

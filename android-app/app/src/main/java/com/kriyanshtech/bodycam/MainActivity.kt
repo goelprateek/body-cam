@@ -6,7 +6,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.graphics.Rect
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -21,6 +21,9 @@ import android.view.inputmethod.InputMethodManager
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.doAfterTextChanged
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
@@ -31,10 +34,14 @@ import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.kriyanshtech.bodycam.capture.LightingScenario
 import com.kriyanshtech.bodycam.databinding.ActivityMainBinding
+import com.kriyanshtech.bodycam.databinding.SheetAppSettingsBinding
+import com.kriyanshtech.bodycam.databinding.SheetCameraSettingsBinding
 import com.kriyanshtech.bodycam.hardware.DeviceHardwareManager
 import com.kriyanshtech.bodycam.kiosk.KioskManager
 import com.kriyanshtech.bodycam.kiosk.SecretTapDetector
@@ -69,6 +76,13 @@ class MainActivity : ComponentActivity() {
     private var timerJob: Job? = null
     private var baselineDialog: AlertDialog? = null
     private var kioskAdminDialog: AlertDialog? = null
+    private var cameraSettingsDialog: BottomSheetDialog? = null
+    private var cameraSettingsBinding: SheetCameraSettingsBinding? = null
+    private var appSettingsDialog: BottomSheetDialog? = null
+    private var appSettingsBinding: SheetAppSettingsBinding? = null
+    private var adminTapToast: Toast? = null
+    private var isUpdatingCameraSheetUi = false
+    private var lastAppliedLightBarsState: Boolean? = null
     private val kioskExitTapDetector = SecretTapDetector(
         requiredTaps = 7,
         clockMs = SystemClock::elapsedRealtime
@@ -99,6 +113,7 @@ class MainActivity : ComponentActivity() {
         }
 
         KioskManager.prepareWindowForKiosk(this, DeviceHardwareManager.getInstance(this))
+        setupWindowInsets()
         viewModel.bindPreview(binding.previewView)
         if (!KioskManager.isDeviceOwner(this)) {
             requestNeededPermissions()
@@ -106,6 +121,38 @@ class MainActivity : ComponentActivity() {
         bindActions()
         observeState()
         handleIncomingIntent(intent)
+    }
+
+    private fun setupWindowInsets() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val density = resources.displayMetrics.density
+        val baseTopHudPadding = (12 * density).toInt()
+        val baseLoginBottomPadding = (32 * density).toInt()
+
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
+            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            binding.sessionTopHud.setPadding(
+                binding.sessionTopHud.paddingLeft,
+                systemBars.top + baseTopHudPadding,
+                binding.sessionTopHud.paddingRight,
+                binding.sessionTopHud.paddingBottom
+            )
+            binding.bottomOverlayColumn.setPadding(
+                binding.bottomOverlayColumn.paddingLeft,
+                binding.bottomOverlayColumn.paddingTop,
+                binding.bottomOverlayColumn.paddingRight,
+                maxOf(systemBars.bottom, ime.bottom)
+            )
+            binding.loginScrollContainer.setPadding(
+                systemBars.left,
+                systemBars.top,
+                systemBars.right,
+                maxOf(systemBars.bottom, ime.bottom) + baseLoginBottomPadding
+            )
+            insets
+        }
+        ViewCompat.requestApplyInsets(binding.root)
     }
 
     override fun onResume() {
@@ -141,6 +188,12 @@ class MainActivity : ComponentActivity() {
         baselineDialog = null
         kioskAdminDialog?.dismiss()
         kioskAdminDialog = null
+        cameraSettingsDialog?.dismiss()
+        cameraSettingsDialog = null
+        cameraSettingsBinding = null
+        appSettingsDialog?.dismiss()
+        appSettingsDialog = null
+        appSettingsBinding = null
         timerJob?.cancel()
         viewModel.unbindPreview()
         super.onDestroy()
@@ -184,6 +237,7 @@ class MainActivity : ComponentActivity() {
 
         // Strict Check 1: User MUST be authenticated/logged in
         if (state.user == null) {
+            dismissSettingsSheets()
             Toast.makeText(this, "Please sign in before starting a recording session", Toast.LENGTH_LONG).show()
             binding.usernameInput.requestFocus()
             return
@@ -192,6 +246,7 @@ class MainActivity : ComponentActivity() {
         // Strict Check 2: Reference number MUST be manually filled by user (no auto-fill)
         val refNumber = state.referenceNumber.trim()
         if (refNumber.isBlank()) {
+            dismissSettingsSheets()
             Toast.makeText(this, "Reference number is required. Please enter it manually.", Toast.LENGTH_LONG).show()
             binding.referenceNumberInput.requestFocus()
             ensureReferenceFieldVisible(binding.referenceNumberInput)
@@ -288,11 +343,6 @@ class MainActivity : ComponentActivity() {
             viewModel.clearMessage()
         }
 
-        binding.btnSyncPendingUploads.setOnClickListener {
-            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            viewModel.syncPendingUploadsNow()
-        }
-
         binding.startSessionButton.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             if (binding.referenceNumberInput.text.isNullOrBlank()) {
@@ -311,37 +361,6 @@ class MainActivity : ComponentActivity() {
         binding.stopSessionButton.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             viewModel.stopSession()
-        }
-
-        binding.logoutButton.setOnClickListener {
-            viewModel.logout()
-        }
-
-        binding.highQualityToggle.setOnCheckedChangeListener { _, isChecked ->
-            if (viewModel.uiState.value.highQualityMode != isChecked) {
-                viewModel.setHighQualityMode(isChecked)
-            }
-        }
-
-        binding.lowLightToggle.setOnCheckedChangeListener { buttonView, isChecked ->
-            if (viewModel.uiState.value.lowLightRequested != isChecked) {
-                buttonView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                viewModel.setLowLightMode(isChecked)
-            }
-        }
-
-        binding.lightingScenarioGroup.setOnCheckedStateChangeListener { _, checkedIds ->
-            val checkedId = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
-            val scenario = when (checkedId) {
-                R.id.chipScenarioDay -> LightingScenario.DAY
-                R.id.chipScenarioNight -> LightingScenario.NIGHT
-                R.id.chipScenarioGlare -> LightingScenario.GLARE
-                R.id.chipScenarioMotion -> LightingScenario.MOTION
-                else -> LightingScenario.UNSET
-            }
-            if (viewModel.uiState.value.lightingScenario != scenario) {
-                viewModel.setLightingScenario(scenario)
-            }
         }
 
         binding.referenceNumberInput.doAfterTextChanged { editable ->
@@ -382,7 +401,144 @@ class MainActivity : ComponentActivity() {
             viewModel.flipCamera()
         }
 
-        binding.btnHardwareLaser.setOnClickListener {
+        binding.btnCameraSettings.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            showCameraSettingsSheet()
+        }
+
+        binding.btnAppSettings.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            showAppSettingsSheet()
+        }
+
+        binding.loginLogoContainer.setOnClickListener {
+            handleAdminKioskTap()
+        }
+        binding.userAvatarInitials.setOnClickListener {
+            handleAdminKioskTap()
+        }
+    }
+
+    private fun dismissSettingsSheets() {
+        cameraSettingsDialog?.dismiss()
+        appSettingsDialog?.dismiss()
+    }
+
+    private fun configureKioskBottomSheet(dialog: BottomSheetDialog) {
+        val hardwareManager = DeviceHardwareManager.getInstance(this)
+        dialog.setOnShowListener {
+            val sheet = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+            if (sheet != null) {
+                BottomSheetBehavior.from(sheet).apply {
+                    state = BottomSheetBehavior.STATE_EXPANDED
+                    skipCollapsed = true
+                }
+            }
+            KioskManager.applyImmersiveToDialogWindow(dialog.window, this, hardwareManager)
+        }
+    }
+
+    private fun showCameraSettingsSheet() {
+        if (isFinishing || isDestroyed) {
+            return
+        }
+        hideKeyboard()
+        cameraSettingsDialog?.dismiss()
+        val sheetBinding = SheetCameraSettingsBinding.inflate(layoutInflater)
+        cameraSettingsBinding = sheetBinding
+
+        val dialog = BottomSheetDialog(this, R.style.ThemeOverlay_BodyCam_BottomSheetDialog).apply {
+            setContentView(sheetBinding.root)
+            setOnDismissListener {
+                if (cameraSettingsBinding === sheetBinding) {
+                    cameraSettingsBinding = null
+                    cameraSettingsDialog = null
+                }
+                KioskManager.reapplyImmersiveIfRequired(
+                    this@MainActivity,
+                    DeviceHardwareManager.getInstance(this@MainActivity)
+                )
+            }
+        }
+        cameraSettingsDialog = dialog
+        configureKioskBottomSheet(dialog)
+
+        sheetBinding.btnCloseCameraSettings.setOnClickListener {
+            dialog.dismiss()
+        }
+        sheetBinding.highQualityToggle.setOnCheckedChangeListener { _, isChecked ->
+            if (!isUpdatingCameraSheetUi && viewModel.uiState.value.highQualityMode != isChecked) {
+                viewModel.setHighQualityMode(isChecked)
+            }
+        }
+        sheetBinding.lowLightToggle.setOnCheckedChangeListener { buttonView, isChecked ->
+            if (!isUpdatingCameraSheetUi && viewModel.uiState.value.lowLightRequested != isChecked) {
+                buttonView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                viewModel.setLowLightMode(isChecked)
+            }
+        }
+        sheetBinding.lightingScenarioGroup.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isUpdatingCameraSheetUi) {
+                return@setOnCheckedStateChangeListener
+            }
+            val checkedId = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
+            val scenario = when (checkedId) {
+                R.id.chipScenarioDay -> LightingScenario.DAY
+                R.id.chipScenarioNight -> LightingScenario.NIGHT
+                R.id.chipScenarioGlare -> LightingScenario.GLARE
+                R.id.chipScenarioMotion -> LightingScenario.MOTION
+                else -> LightingScenario.UNSET
+            }
+            if (viewModel.uiState.value.lightingScenario != scenario) {
+                viewModel.setLightingScenario(scenario)
+            }
+        }
+        sheetBinding.btnSheetFlipCamera.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            viewModel.flipCamera()
+        }
+
+        renderCameraSettingsSheet(viewModel.uiState.value)
+        dialog.show()
+    }
+
+    private fun showAppSettingsSheet() {
+        if (isFinishing || isDestroyed) {
+            return
+        }
+        hideKeyboard()
+        appSettingsDialog?.dismiss()
+        val sheetBinding = SheetAppSettingsBinding.inflate(layoutInflater)
+        appSettingsBinding = sheetBinding
+
+        val dialog = BottomSheetDialog(this, R.style.ThemeOverlay_BodyCam_BottomSheetDialog).apply {
+            setContentView(sheetBinding.root)
+            setOnDismissListener {
+                if (appSettingsBinding === sheetBinding) {
+                    appSettingsBinding = null
+                    appSettingsDialog = null
+                }
+                KioskManager.reapplyImmersiveIfRequired(
+                    this@MainActivity,
+                    DeviceHardwareManager.getInstance(this@MainActivity)
+                )
+            }
+        }
+        appSettingsDialog = dialog
+        configureKioskBottomSheet(dialog)
+
+        sheetBinding.btnCloseAppSettings.setOnClickListener {
+            dialog.dismiss()
+        }
+        sheetBinding.logoutButton.setOnClickListener {
+            dialog.dismiss()
+            viewModel.logout()
+        }
+        sheetBinding.btnSyncPendingUploads.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            viewModel.syncPendingUploadsNow()
+        }
+        sheetBinding.btnHardwareLaser.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             if (!viewModel.toggleLaser()) {
                 Toast.makeText(
@@ -392,7 +548,7 @@ class MainActivity : ComponentActivity() {
                 ).show()
             }
         }
-        binding.btnHardwareNightVision.setOnClickListener {
+        sheetBinding.btnHardwareNightVision.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             if (!viewModel.toggleNightVision()) {
                 Toast.makeText(
@@ -402,7 +558,7 @@ class MainActivity : ComponentActivity() {
                 ).show()
             }
         }
-        binding.btnHardwareStrobe.setOnClickListener {
+        sheetBinding.btnHardwareStrobe.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             if (!viewModel.toggleStrobe()) {
                 Toast.makeText(
@@ -412,7 +568,7 @@ class MainActivity : ComponentActivity() {
                 ).show()
             }
         }
-        binding.btnHardwareTorch.setOnClickListener {
+        sheetBinding.btnHardwareTorch.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             if (!viewModel.toggleTorch()) {
                 Toast.makeText(
@@ -422,25 +578,38 @@ class MainActivity : ComponentActivity() {
                 ).show()
             }
         }
-        binding.btnDeviceBaseline.setOnClickListener {
+        sheetBinding.btnDeviceBaseline.setOnClickListener {
             showDeviceBaselineDialog()
         }
-        binding.loginLogoContainer.setOnClickListener {
+        sheetBinding.sheetUserAvatar.setOnClickListener {
             handleAdminKioskTap()
         }
-        binding.userAvatarInitials.setOnClickListener {
-            handleAdminKioskTap()
+        sheetBinding.btnKioskMaintenance.setOnClickListener {
+            dialog.dismiss()
+            showKioskAdminDialog(DeviceHardwareManager.getInstance(this))
         }
+
+        renderAppSettingsSheet(viewModel.uiState.value)
+        dialog.show()
     }
 
     private fun handleAdminKioskTap() {
         val hardwareManager = DeviceHardwareManager.getInstance(this)
-        if (!KioskManager.isKioskApplicable(this, hardwareManager)) {
-            return
-        }
         if (!kioskExitTapDetector.onTap()) {
+            val remaining = kioskExitTapDetector.remainingTaps()
+            if (remaining in 1..3) {
+                adminTapToast?.cancel()
+                adminTapToast = Toast.makeText(
+                    this,
+                    "Tap $remaining more time${if (remaining == 1) "" else "s"} for Kiosk & Android Settings",
+                    Toast.LENGTH_SHORT
+                ).also { it.show() }
+            }
             return
         }
+        adminTapToast?.cancel()
+        adminTapToast = null
+        dismissSettingsSheets()
         KioskManager.pauseKioskForAdmin(this, hardwareManager)
         showKioskAdminDialog(hardwareManager)
     }
@@ -450,29 +619,41 @@ class MainActivity : ComponentActivity() {
             return
         }
         kioskAdminDialog?.dismiss()
-        kioskAdminDialog = MaterialAlertDialogBuilder(this)
+        val builder = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.kiosk_admin_dialog_title)
-            .setMessage(R.string.kiosk_admin_dialog_message)
-            .setCancelable(false)
+            .setMessage(R.string.kiosk_admin_dialog_message_short)
+            .setCancelable(true)
             .setPositiveButton(R.string.kiosk_admin_open_settings) { _, _ ->
                 Toast.makeText(
                     this,
-                    "Kiosk paused - tap 7 times again in BodyCam to resume",
-                    Toast.LENGTH_LONG
+                    "Opening Android Settings...",
+                    Toast.LENGTH_SHORT
                 ).show()
-                runCatching {
-                    startActivity(Intent(Settings.ACTION_SETTINGS))
-                }.onFailure {
+                KioskManager.openAndroidSettings(this, hardwareManager) {
                     Toast.makeText(this, "Unable to open Android Settings", Toast.LENGTH_SHORT).show()
                 }
             }
             .setNeutralButton(R.string.kiosk_admin_exit_android) { _, _ ->
                 KioskManager.releasePersistentHomeAndExit(this, hardwareManager)
             }
-            .setNegativeButton(R.string.kiosk_admin_resume) { _, _ ->
+
+        if (KioskManager.isKioskApplicable(this, hardwareManager)) {
+            builder.setNegativeButton(R.string.kiosk_admin_resume) { _, _ ->
                 KioskManager.resumeKiosk(this, hardwareManager)
             }
-            .show()
+        } else {
+            builder.setNegativeButton(R.string.baseline_dialog_close, null)
+        }
+
+        val dialog = builder.create()
+        dialog.setOnShowListener {
+            KioskManager.applyImmersiveToDialogWindow(dialog.window, this, hardwareManager)
+        }
+        dialog.setOnDismissListener {
+            KioskManager.reapplyImmersiveIfRequired(this, hardwareManager)
+        }
+        kioskAdminDialog = dialog
+        dialog.show()
     }
 
     private fun showDeviceBaselineDialog() {
@@ -492,7 +673,7 @@ class MainActivity : ComponentActivity() {
                 append(kioskText)
             }
             baselineDialog?.dismiss()
-            baselineDialog = MaterialAlertDialogBuilder(this@MainActivity)
+            val dialog = MaterialAlertDialogBuilder(this@MainActivity)
                 .setTitle(R.string.baseline_dialog_title)
                 .setMessage(reportText)
                 .setNegativeButton(R.string.baseline_dialog_close, null)
@@ -501,7 +682,15 @@ class MainActivity : ComponentActivity() {
                     clipboard?.setPrimaryClip(ClipData.newPlainText("BodyCam W01 Baseline", reportText))
                     Toast.makeText(this@MainActivity, R.string.baseline_report_copied, Toast.LENGTH_SHORT).show()
                 }
-                .show()
+                .create()
+            dialog.setOnShowListener {
+                KioskManager.applyImmersiveToDialogWindow(dialog.window, this@MainActivity, hardwareManager)
+            }
+            dialog.setOnDismissListener {
+                KioskManager.reapplyImmersiveIfRequired(this@MainActivity, hardwareManager)
+            }
+            baselineDialog = dialog
+            dialog.show()
         }
     }
 
@@ -539,27 +728,19 @@ class MainActivity : ComponentActivity() {
             binding.referenceNumberInput.setSelection(binding.referenceNumberInput.text?.length ?: 0)
         }
 
+        val isSignedIn = state.user != null
+        updateSystemBarAppearance(useLightBars = !isSignedIn)
         binding.userAvatarInitials.text = state.user?.displayName?.let(::computeInitials) ?: "OP"
-        binding.userSummary.text = state.user?.let {
-            "${it.displayName} (${it.role})"
-        } ?: "Not logged in"
         binding.sessionSummary.text = state.sessionSummary.ifBlank { "No active session" }
         binding.streamStatus.text = state.streamStatus
-        binding.syncStatus.text = state.syncStatus
-        binding.liveProfileStatus.text = state.liveProfileSummary
         val sessionActive = state.isSessionActive
         val hasLocalPending = state.pendingUploadCount > 0 || state.legacyOrphanUploadCount > 0
-        binding.uploadQueueStatus.text = state.uploadQueueSummary
-        binding.uploadQueueRow.visibility =
-            if (hasLocalPending || sessionActive || state.actionInFlight) View.VISIBLE else View.GONE
-        binding.btnSyncPendingUploads.apply {
-            visibility = if (hasLocalPending) View.VISIBLE else View.GONE
-            isEnabled = !state.syncInFlight && state.user != null
-            text = if (state.syncInFlight) getString(R.string.action_syncing) else getString(R.string.action_sync_now)
-        }
+        binding.pendingUploadsBadgeDot.visibility = if (hasLocalPending) View.VISIBLE else View.GONE
+
         binding.previewContainer.visibility = View.VISIBLE
         binding.previewPlaceholder.visibility = if (sessionActive) View.GONE else View.VISIBLE
-        binding.sessionSummary.visibility = if (sessionActive) View.VISIBLE else View.GONE
+        binding.idleReferenceContainer.visibility = if (sessionActive) View.GONE else View.VISIBLE
+        binding.activeSessionRow.visibility = if (sessionActive) View.VISIBLE else View.GONE
 
         val overlayModePart = when {
             state.nightVisionActive -> "IR"
@@ -604,23 +785,21 @@ class MainActivity : ComponentActivity() {
         } else {
             binding.startSessionButton.visibility = View.VISIBLE
             binding.stopSessionButton.visibility = View.GONE
-            binding.startSessionButton.isEnabled = state.user != null && !state.actionInFlight
+            binding.startSessionButton.isEnabled = isSignedIn && !state.actionInFlight
 
             binding.startSessionButton.text = when {
                 state.actionInFlight -> "Connecting..."
-                state.user == null -> "Sign in to Stream"
+                !isSignedIn -> "Sign in to Stream"
                 else -> getString(R.string.action_start_stream)
             }
         }
 
         binding.loginButton.isEnabled = !state.loginInFlight
-        binding.logoutButton.isEnabled = state.user != null && !state.actionInFlight
         binding.progressBar.visibility = if (state.loginInFlight) View.VISIBLE else View.GONE
         binding.sessionProgressBar.visibility = if (state.actionInFlight) View.VISIBLE else View.GONE
-        binding.messageBanner.visibility = if (state.user == null && !state.message.isNullOrBlank()) View.VISIBLE else View.GONE
+        binding.messageBanner.visibility = if (!isSignedIn && !state.message.isNullOrBlank()) View.VISIBLE else View.GONE
         binding.messageBanner.text = state.message
-        renderSessionMessageBanner(state.user != null, state.message)
-        binding.loginStatusChip.text = if (state.user != null) "Authenticated" else "Sign in required"
+        renderSessionMessageBanner(isSignedIn, state.message)
 
         val statusDotColor = when {
             state.thermalThrottling || state.streamStatus.contains("fail", ignoreCase = true) -> R.color.danger
@@ -629,52 +808,13 @@ class MainActivity : ComponentActivity() {
             else -> R.color.text_muted
         }
         binding.streamStatusDot.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, statusDotColor))
-
-        if (state.thermalThrottling) {
-            binding.streamStatus.setTextColor(ContextCompat.getColor(this, R.color.danger))
-        } else {
-            binding.streamStatus.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
-        }
-
-        binding.highQualityToggle.apply {
-            if (isChecked != state.highQualityMode) {
-                isChecked = state.highQualityMode
+        binding.streamStatus.setTextColor(
+            if (state.thermalThrottling) {
+                Color.parseColor("#FF8A80")
+            } else {
+                ContextCompat.getColor(this, R.color.text_inverse)
             }
-            isEnabled = !sessionActive && !state.actionInFlight
-        }
-
-        binding.lowLightToggle.apply {
-            if (isChecked != state.lowLightRequested) {
-                isChecked = state.lowLightRequested
-            }
-            isEnabled = !state.actionInFlight
-        }
-
-        val lowLightSummaryText = buildString {
-            append(state.lowLightStatusSummary)
-            if (!state.lowLightFallbackReason.isNullOrBlank()) {
-                append(" - ")
-                append(state.lowLightFallbackReason)
-            }
-        }
-        binding.lowLightStatusText.text = lowLightSummaryText
-        val lowLightColorRes = when {
-            !state.lowLightFallbackReason.isNullOrBlank() -> R.color.warning_text
-            state.lowLightRequested || state.nightVisionActive -> R.color.banner_text
-            else -> R.color.text_secondary
-        }
-        binding.lowLightStatusText.setTextColor(ContextCompat.getColor(this, lowLightColorRes))
-
-        val targetChipId = when (state.lightingScenario) {
-            LightingScenario.DAY -> R.id.chipScenarioDay
-            LightingScenario.NIGHT -> R.id.chipScenarioNight
-            LightingScenario.GLARE -> R.id.chipScenarioGlare
-            LightingScenario.MOTION -> R.id.chipScenarioMotion
-            LightingScenario.UNSET -> R.id.chipScenarioAuto
-        }
-        if (binding.lightingScenarioGroup.checkedChipId != targetChipId) {
-            binding.lightingScenarioGroup.check(targetChipId)
-        }
+        )
 
         binding.referenceNumberInput.isEnabled = !sessionActive && !state.actionInFlight
         binding.referenceNumberLayout.isEnabled = !sessionActive && !state.actionInFlight
@@ -686,49 +826,161 @@ class MainActivity : ComponentActivity() {
             alpha = if (state.cameraSwitchInFlight) 0.5f else 1.0f
         }
 
-        if (binding.loginLayout.visibility != (if (state.user == null) View.VISIBLE else View.GONE)) {
-            binding.loginLayout.visibility = if (state.user == null) View.VISIBLE else View.GONE
+        val loginVisibility = if (!isSignedIn) View.VISIBLE else View.GONE
+        if (binding.loginScrollContainer.visibility != loginVisibility) {
+            binding.loginScrollContainer.visibility = loginVisibility
+            if (!isSignedIn) {
+                dismissSettingsSheets()
+            }
         }
-        if (binding.sessionLayout.visibility != (if (state.user != null) View.VISIBLE else View.GONE)) {
-            binding.sessionLayout.visibility = if (state.user != null) View.VISIBLE else View.GONE
+        val sessionVisibility = if (isSignedIn) View.VISIBLE else View.GONE
+        if (binding.sessionLayout.visibility != sessionVisibility) {
+            binding.sessionLayout.visibility = sessionVisibility
         }
 
-        // Hardware quick controls state (preserving Material3 shape & corner radius)
+        renderCameraSettingsSheet(state)
+        renderAppSettingsSheet(state)
+    }
+
+    private fun renderCameraSettingsSheet(state: MainUiState) {
+        val sheetBinding = cameraSettingsBinding ?: return
+        val sessionActive = state.isSessionActive
+        sheetBinding.liveProfileStatus.text = state.liveProfileSummary
+        sheetBinding.highQualityLockedHint.visibility = if (sessionActive) View.VISIBLE else View.GONE
+
+        isUpdatingCameraSheetUi = true
+        try {
+            sheetBinding.highQualityToggle.apply {
+                if (isChecked != state.highQualityMode) {
+                    isChecked = state.highQualityMode
+                }
+                isEnabled = !sessionActive && !state.actionInFlight
+            }
+
+            sheetBinding.lowLightToggle.apply {
+                if (isChecked != state.lowLightRequested) {
+                    isChecked = state.lowLightRequested
+                }
+                isEnabled = !state.actionInFlight
+            }
+
+            val targetChipId = when (state.lightingScenario) {
+                LightingScenario.DAY -> R.id.chipScenarioDay
+                LightingScenario.NIGHT -> R.id.chipScenarioNight
+                LightingScenario.GLARE -> R.id.chipScenarioGlare
+                LightingScenario.MOTION -> R.id.chipScenarioMotion
+                LightingScenario.UNSET -> R.id.chipScenarioAuto
+            }
+            if (sheetBinding.lightingScenarioGroup.checkedChipId != targetChipId) {
+                sheetBinding.lightingScenarioGroup.check(targetChipId)
+            }
+        } finally {
+            isUpdatingCameraSheetUi = false
+        }
+
+        val lowLightSummaryText = buildString {
+            append(state.lowLightStatusSummary)
+            if (!state.lowLightFallbackReason.isNullOrBlank()) {
+                append(" - ")
+                append(state.lowLightFallbackReason)
+            }
+        }
+        sheetBinding.lowLightStatusText.text = lowLightSummaryText
+        val lowLightColorRes = when {
+            !state.lowLightFallbackReason.isNullOrBlank() -> R.color.warning_text
+            state.lowLightRequested || state.nightVisionActive -> R.color.banner_text
+            else -> R.color.text_secondary
+        }
+        sheetBinding.lowLightStatusText.setTextColor(ContextCompat.getColor(this, lowLightColorRes))
+
+        sheetBinding.cameraSwitchSection.visibility =
+            if (sessionActive && state.canFlipCamera) View.VISIBLE else View.GONE
+        sheetBinding.cameraFacingStatus.text = if (state.usingFrontCamera) {
+            getString(R.string.camera_facing_front)
+        } else {
+            getString(R.string.camera_facing_back)
+        }
+        sheetBinding.btnSheetFlipCamera.isEnabled = !state.cameraSwitchInFlight
+        sheetBinding.btnSheetFlipCamera.text = if (state.cameraSwitchInFlight) {
+            getString(R.string.action_switching_camera)
+        } else {
+            getString(R.string.action_switch_camera)
+        }
+    }
+
+    private fun renderAppSettingsSheet(state: MainUiState) {
+        val sheetBinding = appSettingsBinding ?: return
+        val hasLocalPending = state.pendingUploadCount > 0 || state.legacyOrphanUploadCount > 0
+
+        sheetBinding.sheetUserAvatar.text = state.user?.displayName?.let(::computeInitials) ?: "OP"
+        sheetBinding.userSummary.text = state.user?.let {
+            "${it.displayName} (${it.role})"
+        } ?: "Not logged in"
+        sheetBinding.loginStatusChip.text = if (state.user != null) "Authenticated" else "Sign in required"
+        sheetBinding.logoutButton.isEnabled = state.user != null && !state.actionInFlight
+
+        sheetBinding.syncStatus.text = state.syncStatus
+        sheetBinding.uploadQueueStatus.text = state.uploadQueueSummary
+        sheetBinding.btnSyncPendingUploads.apply {
+            visibility = if (hasLocalPending) View.VISIBLE else View.GONE
+            isEnabled = !state.syncInFlight && state.user != null
+            text = if (state.syncInFlight) getString(R.string.action_syncing) else getString(R.string.action_sync_now)
+        }
+
         val oemAlpha = if (state.oemHardwareAvailable) 1.0f else 0.55f
         styleHardwareButton(
-            button = binding.btnHardwareLaser,
+            button = sheetBinding.btnHardwareLaser,
             label = if (state.laserActive) "Laser: ON" else getString(R.string.hw_laser_btn),
             active = state.laserActive,
             activeBgColorRes = R.color.danger,
             alpha = oemAlpha
         )
         styleHardwareButton(
-            button = binding.btnHardwareNightVision,
+            button = sheetBinding.btnHardwareNightVision,
             label = if (state.nightVisionActive) "IR: ON" else getString(R.string.hw_nv_btn),
             active = state.nightVisionActive,
             activeBgColorRes = R.color.brand_primary,
             alpha = oemAlpha
         )
         styleHardwareButton(
-            button = binding.btnHardwareStrobe,
+            button = sheetBinding.btnHardwareStrobe,
             label = if (state.strobeActive) "Strobe: ON" else getString(R.string.hw_strobe_btn),
             active = state.strobeActive,
             activeBgColorRes = R.color.danger,
             alpha = oemAlpha
         )
         styleHardwareButton(
-            button = binding.btnHardwareTorch,
+            button = sheetBinding.btnHardwareTorch,
             label = if (state.torchActive) "Torch: ON" else getString(R.string.hw_torch_btn),
             active = state.torchActive,
             activeBgColorRes = R.color.brand_primary_dark,
             alpha = 1.0f
         )
         if (!state.hardwareDeviceSn.isNullOrBlank()) {
-            binding.hardwareSnText.text = "S/N: ${state.hardwareDeviceSn}"
-            binding.hardwareSnText.visibility = View.VISIBLE
+            sheetBinding.hardwareSnText.text = "S/N: ${state.hardwareDeviceSn}"
+            sheetBinding.hardwareSnText.visibility = View.VISIBLE
         } else {
-            binding.hardwareSnText.visibility = View.GONE
+            sheetBinding.hardwareSnText.visibility = View.GONE
         }
+
+        val kioskDiag = KioskManager.getDiagnostics(this, DeviceHardwareManager.getInstance(this))
+        sheetBinding.kioskStatusText.setText(
+            when {
+                kioskDiag.enforced -> R.string.kiosk_status_active
+                kioskDiag.adminBypassActive -> R.string.kiosk_status_paused
+                else -> R.string.kiosk_status_standard
+            }
+        )
+    }
+
+    private fun updateSystemBarAppearance(useLightBars: Boolean) {
+        if (lastAppliedLightBarsState == useLightBars) {
+            return
+        }
+        lastAppliedLightBarsState = useLightBars
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = useLightBars
+        controller.isAppearanceLightNavigationBars = useLightBars
     }
 
     private fun styleHardwareButton(
@@ -821,19 +1073,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun ensureReferenceFieldVisible(target: View) {
-        val extraBottomSpace = (96 * resources.displayMetrics.density).toInt()
-
-        fun requestVisible() {
-            val rect = Rect()
-            target.getDrawingRect(rect)
-            binding.root.offsetDescendantRectToMyCoords(target, rect)
-            rect.top -= target.paddingTop
-            rect.bottom += extraBottomSpace
-            binding.root.requestChildRectangleOnScreen(target, rect, true)
-        }
-
-        target.post { requestVisible() }
-        target.postDelayed({ requestVisible() }, 250)
+        target.post { ViewCompat.requestApplyInsets(binding.root) }
     }
 
     private fun hasAllPermissions(): Boolean {

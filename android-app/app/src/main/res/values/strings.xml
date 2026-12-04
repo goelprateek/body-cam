@@ -59,9 +59,29 @@
     <string name="baseline_dialog_close">Close</string>
     <string name="baseline_report_copied">Baseline report copied to clipboard</string>
 
+    <!-- Kiosk UI & Settings Sheets -->
+    <string name="action_camera_settings">Camera Settings</string>
+    <string name="action_app_settings">App Settings</string>
+    <string name="action_close_settings">Close Settings</string>
+    <string name="sheet_camera_settings_title">Camera Settings</string>
+    <string name="sheet_app_settings_title">App Settings</string>
+    <string name="section_camera_optics">Camera &amp; Stream</string>
+    <string name="section_operator_account">Operator Account</string>
+    <string name="section_upload_sync">Upload &amp; Sync</string>
+    <string name="section_diagnostics">Diagnostics</string>
+    <string name="hint_hq_locked_during_capture">Stop capture to change video resolution</string>
+    <string name="camera_facing_front">Front Camera Active</string>
+    <string name="camera_facing_back">Back Camera Active</string>
+
     <!-- Kiosk Maintenance -->
+    <string name="section_kiosk_system">Kiosk &amp; Android Settings</string>
+    <string name="action_kiosk_maintenance">Kiosk Mode &amp; Android Settings</string>
+    <string name="kiosk_status_active">Kiosk Locked (Device Owner / OEM)</string>
+    <string name="kiosk_status_paused">Kiosk Paused (Admin Mode)</string>
+    <string name="kiosk_status_standard">Standard Mode</string>
     <string name="kiosk_admin_dialog_title">Device Kiosk Maintenance</string>
     <string name="kiosk_admin_dialog_message">Kiosk lockdown is temporarily paused. Choose an administrative action or resume kiosk mode.</string>
+    <string name="kiosk_admin_dialog_message_short">Pause kiosk lockdown to open Android Settings, exit to Android Home, or resume kiosk mode.</string>
     <string name="kiosk_admin_open_settings">Open Android Settings</string>
     <string name="kiosk_admin_exit_android">Exit to Android Home</string>
     <string name="kiosk_admin_resume">Resume Kiosk</string>
