@@ -28,6 +28,81 @@ enum class LightingScenario(val wireValue: String, val label: String) {
     MOTION("motion", "Motion")
 }
 
+enum class EisStrategy(val wireValue: String, val label: String) {
+    NONE("none", "Off"),
+    OEM_PIXSMART("oem_pixsmart", "OEM PixSmart EIS"),
+    CAMERA2_STANDARD("camera2_standard", "Camera2 Stabilization")
+}
+
+data class EisResolution(
+    val enabled: Boolean,
+    val strategy: EisStrategy,
+    val applyOemPixsmartKey: Boolean,
+    val applyStandardVideoStabilization: Boolean,
+    val statusSummary: String
+)
+
+object EisPolicyResolver {
+    const val OEM_EIS_VENDOR_KEY = "com.pixsmart.eisfeature.eisEnable"
+
+    fun resolve(
+        eisRequested: Boolean,
+        capabilities: DeviceCameraCapabilities?,
+        oemEisRuntimeFailed: Boolean = false
+    ): EisResolution {
+        val hasOemPath = capabilities?.oemEisKeySupported == true || capabilities?.oemHardwareAvailable == true
+        val hasStdPath = capabilities?.standardVideoStabilizationSupported == true
+
+        if (!eisRequested) {
+            return EisResolution(
+                enabled = false,
+                strategy = EisStrategy.NONE,
+                applyOemPixsmartKey = hasOemPath && !oemEisRuntimeFailed,
+                applyStandardVideoStabilization = false,
+                statusSummary = "EIS: Off"
+            )
+        }
+
+        if (capabilities == null) {
+            return EisResolution(
+                enabled = true,
+                strategy = EisStrategy.NONE,
+                applyOemPixsmartKey = false,
+                applyStandardVideoStabilization = false,
+                statusSummary = "EIS: Enabled (Standby)"
+            )
+        }
+
+        if (hasOemPath && !oemEisRuntimeFailed) {
+            return EisResolution(
+                enabled = true,
+                strategy = EisStrategy.OEM_PIXSMART,
+                applyOemPixsmartKey = true,
+                applyStandardVideoStabilization = hasStdPath,
+                statusSummary = "EIS: OEM Anti-Shake Active"
+            )
+        }
+
+        if (hasStdPath) {
+            return EisResolution(
+                enabled = true,
+                strategy = EisStrategy.CAMERA2_STANDARD,
+                applyOemPixsmartKey = false,
+                applyStandardVideoStabilization = true,
+                statusSummary = "EIS: Standard Stabilization"
+            )
+        }
+
+        return EisResolution(
+            enabled = true,
+            strategy = EisStrategy.NONE,
+            applyOemPixsmartKey = false,
+            applyStandardVideoStabilization = false,
+            statusSummary = "EIS: Unsupported on this sensor"
+        )
+    }
+}
+
 data class DeviceCameraCapabilities(
     val manufacturer: String,
     val model: String,
@@ -48,7 +123,9 @@ data class DeviceCameraCapabilities(
     val oemDeviceSn: String?,
     val oemIrCapable: Boolean,
     val photosensitiveLevel: Int?,
-    val preferredLowLightStrategy: LowLightStrategy
+    val preferredLowLightStrategy: LowLightStrategy,
+    val oemEisKeySupported: Boolean = false,
+    val standardVideoStabilizationSupported: Boolean = false
 ) {
     fun toBaselineMap(): Map<String, Any?> = linkedMapOf(
         "manufacturer" to manufacturer,
@@ -70,7 +147,9 @@ data class DeviceCameraCapabilities(
         "oemDeviceSn" to oemDeviceSn,
         "oemIrCapable" to oemIrCapable,
         "photosensitiveLevel" to photosensitiveLevel,
-        "preferredLowLightStrategy" to preferredLowLightStrategy.wireValue
+        "preferredLowLightStrategy" to preferredLowLightStrategy.wireValue,
+        "oemEisKeySupported" to oemEisKeySupported,
+        "standardVideoStabilizationSupported" to standardVideoStabilizationSupported
     )
 
     fun toBaselineReportText(): String = buildString {
@@ -80,6 +159,8 @@ data class DeviceCameraCapabilities(
         appendLine("Camera2 Level: $hardwareLevel")
         appendLine("Flash / Torch Unit: ${if (hasFlashUnit) "Yes" else "No"}")
         appendLine("Camera2 Low-Light Boost (API 35+): ${if (lowLightBoostSupported) "Supported" else "Not Supported"}")
+        appendLine("OEM PixSmart EIS Key: ${if (oemEisKeySupported) "Supported" else "Not Enumerated"}")
+        appendLine("Standard Video Stabilization: ${if (standardVideoStabilizationSupported) "Supported" else "Unsupported"}")
         if (exposureCompensationSupported) {
             appendLine("Exposure Comp Range: $exposureMinIndex..$exposureMaxIndex (step ${"%.2f".format(exposureStepEv)} EV)")
         } else {
@@ -233,7 +314,9 @@ object LowLightPolicyResolver {
         torchSource: String,
         nightVisionActive: Boolean,
         photosensitiveLevel: Int?,
-        lightingScenario: LightingScenario
+        lightingScenario: LightingScenario,
+        eisEnabled: Boolean = true,
+        eisStrategy: EisStrategy = EisStrategy.NONE
     ): String {
         val payload = linkedMapOf<String, Any?>(
             "captureMode" to resolution.effectiveMode.wireValue,
@@ -248,6 +331,8 @@ object LowLightPolicyResolver {
             "nightVisionActive" to nightVisionActive,
             "photosensitiveLevel" to photosensitiveLevel,
             "lightingScenario" to lightingScenario.wireValue,
+            "eisEnabled" to eisEnabled,
+            "eisStrategy" to eisStrategy.wireValue,
             "deviceBaseline" to capabilities?.toBaselineMap()
         )
         return mapAdapter.toJson(payload)

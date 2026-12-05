@@ -12,6 +12,10 @@
     <!-- Session Screen -->
     <string name="label_live_stream">Stream Status</string>
     <string name="label_data_sync">Upload &amp; Sync</string>
+    <string name="label_battery_status">Battery Status</string>
+    <string name="section_power_battery">Power &amp; Battery</string>
+    <string name="battery_charging_tag">Charging</string>
+    <string name="battery_removed_tag">No Battery</string>
     <string name="upload_queue_clear">Queue clear</string>
     <string name="action_sync_now">Sync Now</string>
     <string name="action_syncing">Syncing...</string>
@@ -39,6 +43,8 @@
     <string name="setting_high_quality">High Quality Capture (FHD + 24 FPS live)</string>
     <string name="setting_low_light_boost">Low-Light Video Boost</string>
     <string name="low_light_status_default">Low-Light: Standard</string>
+    <string name="setting_eis_anti_shake">EIS Anti-Shake Stabilization</string>
+    <string name="eis_status_default">EIS: Enabled (Standby)</string>
     <string name="lighting_scenario_label">Field Scenario</string>
     <string name="scenario_auto">Auto</string>
     <string name="scenario_day">Day</string>
@@ -59,9 +65,29 @@
     <string name="baseline_dialog_close">Close</string>
     <string name="baseline_report_copied">Baseline report copied to clipboard</string>
 
+    <!-- Kiosk UI & Settings Sheets -->
+    <string name="action_camera_settings">Camera Settings</string>
+    <string name="action_app_settings">App Settings</string>
+    <string name="action_close_settings">Close Settings</string>
+    <string name="sheet_camera_settings_title">Camera Settings</string>
+    <string name="sheet_app_settings_title">App Settings</string>
+    <string name="section_camera_optics">Camera &amp; Stream</string>
+    <string name="section_operator_account">Operator Account</string>
+    <string name="section_upload_sync">Upload &amp; Sync</string>
+    <string name="section_diagnostics">Diagnostics</string>
+    <string name="hint_hq_locked_during_capture">Stop capture to change video resolution</string>
+    <string name="camera_facing_front">Front Camera Active</string>
+    <string name="camera_facing_back">Back Camera Active</string>
+
     <!-- Kiosk Maintenance -->
+    <string name="section_kiosk_system">Kiosk &amp; Android Settings</string>
+    <string name="action_kiosk_maintenance">Kiosk Mode &amp; Android Settings</string>
+    <string name="kiosk_status_active">Kiosk Locked (Device Owner / OEM)</string>
+    <string name="kiosk_status_paused">Kiosk Paused (Admin Mode)</string>
+    <string name="kiosk_status_standard">Standard Mode</string>
     <string name="kiosk_admin_dialog_title">Device Kiosk Maintenance</string>
     <string name="kiosk_admin_dialog_message">Kiosk lockdown is temporarily paused. Choose an administrative action or resume kiosk mode.</string>
+    <string name="kiosk_admin_dialog_message_short">Pause kiosk lockdown to open Android Settings, exit to Android Home, or resume kiosk mode.</string>
     <string name="kiosk_admin_open_settings">Open Android Settings</string>
     <string name="kiosk_admin_exit_android">Exit to Android Home</string>
     <string name="kiosk_admin_resume">Resume Kiosk</string>

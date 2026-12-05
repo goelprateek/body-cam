@@ -2,6 +2,7 @@ package com.kriyanshtech.bodycam
 
 import com.kriyanshtech.bodycam.capture.DeviceCameraCapabilities
 import com.kriyanshtech.bodycam.capture.LightingScenario
+import com.kriyanshtech.bodycam.hardware.BatteryStatus
 
 data class MainUiState(
     val backendUrl: String = BuildConfig.DEFAULT_BACKEND_URL,
@@ -42,7 +43,10 @@ data class MainUiState(
     val strobeActive: Boolean = false,
     val torchActive: Boolean = false,
     val oemHardwareAvailable: Boolean = false,
-    val hardwareDeviceSn: String? = null
+    val hardwareDeviceSn: String? = null,
+    val eisEnabled: Boolean = true,
+    val eisStatusSummary: String = "EIS: Enabled (Standby)",
+    val batteryStatus: BatteryStatus = BatteryStatus()
 ) {
     val isSessionActive: Boolean
         get() = isStreaming || isCapturing

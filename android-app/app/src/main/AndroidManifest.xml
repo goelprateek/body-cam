@@ -27,7 +27,6 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:lockTaskMode="if_whitelisted"
             android:stateNotNeeded="true"
             android:clearTaskOnLaunch="true"
             android:showWhenLocked="true"
@@ -76,6 +75,17 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".hardware.HardwareKeyWakeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PRESS_VIDEO_KEY" />
+                <action android:name="android.intent.action.LONG_PRESS_VIDEO_KEY" />
+                <action android:name="android.intent.action.DOWN_VIDEO_KEY" />
+                <action android:name="android.intent.action.UP_VIDEO_KEY" />
             </intent-filter>
         </receiver>
     </application>

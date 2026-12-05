@@ -2,6 +2,7 @@ package com.kriyanshtech.bodycam.capture
 
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.os.Build
@@ -24,7 +25,8 @@ object CameraCapabilityProbe {
     fun probeFromCameraInfo(
         cameraInfo: CameraInfo,
         cameraFacing: String,
-        hardwareManager: DeviceHardwareManager
+        hardwareManager: DeviceHardwareManager,
+        appContext: Context? = null
     ): DeviceCameraCapabilities {
         val camera2Info = runCatching { Camera2CameraInfo.from(cameraInfo) }.getOrNull()
         val rawHwLevel = runCatching {
@@ -37,6 +39,30 @@ object CameraCapabilityProbe {
         }.getOrNull()
         val lowLightBoostSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
             aeModes?.contains(CaptureRequest.CONTROL_AE_MODE_ON_LOW_LIGHT_BOOST_BRIGHTNESS_PRIORITY) == true
+
+        val characteristics = if (appContext != null && camera2Info != null) {
+            runCatching {
+                val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+                manager?.getCameraCharacteristics(camera2Info.cameraId)
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        val availableVideoStabModes = runCatching {
+            characteristics?.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+                ?: camera2Info?.getCameraCharacteristic(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+        }.getOrNull()
+        val standardVideoStabilizationSupported = availableVideoStabModes?.any { mode ->
+            mode == CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    mode == CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION)
+        } == true
+
+        val oemEisKeySupported = runCatching {
+            characteristics?.availableCaptureRequestKeys
+                ?.any { it.name == EisPolicyResolver.OEM_EIS_VENDOR_KEY }
+        }.getOrNull() == true
 
         val hasFlashUnit = runCatching { cameraInfo.hasFlashUnit() }.getOrDefault(false)
         val exposureState = runCatching { cameraInfo.exposureState }.getOrNull()
@@ -78,7 +104,9 @@ object CameraCapabilityProbe {
             oemDeviceSn = oemSn,
             oemIrCapable = oemIrCapable,
             photosensitiveLevel = photosensitive,
-            preferredLowLightStrategy = preferredStrategy
+            preferredLowLightStrategy = preferredStrategy,
+            oemEisKeySupported = oemEisKeySupported,
+            standardVideoStabilizationSupported = standardVideoStabilizationSupported
         )
 
         Log.i(
@@ -86,10 +114,37 @@ object CameraCapabilityProbe {
             "W01 Baseline: model=${capabilities.manufacturer} ${capabilities.model} sdk=${capabilities.sdkInt} " +
                 "lens=${capabilities.cameraFacing} hwLevel=${capabilities.hardwareLevel} flash=${capabilities.hasFlashUnit} " +
                 "lowLightBoost=${capabilities.lowLightBoostSupported} evRange=$exposureMin..$exposureMax " +
-                "oem=${capabilities.oemHardwareAvailable} preferred=${capabilities.preferredLowLightStrategy.wireValue}"
+                "oem=${capabilities.oemHardwareAvailable} oemEisKey=${capabilities.oemEisKeySupported} " +
+                "stdStab=${capabilities.standardVideoStabilizationSupported} preferred=${capabilities.preferredLowLightStrategy.wireValue}"
         )
 
         return capabilities
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    @Suppress("UNCHECKED_CAST")
+    fun resolveOemEisCaptureKey(
+        appContext: Context,
+        cameraInfo: CameraInfo?
+    ): CaptureRequest.Key<Int>? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return null
+        }
+        val fromCharacteristics = if (cameraInfo != null) {
+            runCatching {
+                val camera2Info = Camera2CameraInfo.from(cameraInfo)
+                val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+                val characteristics = manager?.getCameraCharacteristics(camera2Info.cameraId)
+                characteristics?.availableCaptureRequestKeys
+                    ?.firstOrNull { it.name == EisPolicyResolver.OEM_EIS_VENDOR_KEY }
+                    as? CaptureRequest.Key<Int>
+            }.getOrNull()
+        } else {
+            null
+        }
+        return fromCharacteristics ?: runCatching {
+            CaptureRequest.Key(EisPolicyResolver.OEM_EIS_VENDOR_KEY, Int::class.javaPrimitiveType!!)
+        }.getOrNull()
     }
 
     suspend fun probeStandbyBackCamera(
@@ -111,7 +166,7 @@ object CameraCapabilityProbe {
                 }
                 else -> return null
             }
-            probeFromCameraInfo(cameraInfo, facingName, hardwareManager)
+            probeFromCameraInfo(cameraInfo, facingName, hardwareManager, appContext)
         }.onFailure { error ->
             Log.w(TAG, "Standby camera probe failed: ${error.message}")
         }.getOrNull()

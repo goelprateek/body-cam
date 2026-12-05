@@ -28,7 +28,9 @@ data class CaptureRuntimeState(
     val lowLightFallbackReason: String? = null,
     val cameraXTorchActive: Boolean = false,
     val lightingScenario: LightingScenario = LightingScenario.UNSET,
-    val deviceCapabilities: DeviceCameraCapabilities? = null
+    val deviceCapabilities: DeviceCameraCapabilities? = null,
+    val eisEnabled: Boolean = true,
+    val eisStatusSummary: String = "EIS: Enabled (Standby)"
 )
 
 data class ActiveSessionConfig(

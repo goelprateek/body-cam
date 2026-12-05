@@ -10,8 +10,11 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import android.view.Window
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -75,6 +78,8 @@ class SecretTapDetector(
         }
         return false
     }
+
+    fun remainingTaps(): Int = (requiredTaps - tapCount).coerceAtLeast(0)
 }
 
 data class KioskDiagnostics(
@@ -273,6 +278,22 @@ object KioskManager {
     }
 
     /**
+     * Keeps bottom sheets and modal dialogs full-screen immersive while kiosk lockdown is active.
+     */
+    fun applyImmersiveToDialogWindow(
+        window: Window?,
+        context: Context,
+        hardwareManager: DeviceHardwareManager
+    ) {
+        if (window == null || !isKioskEnforced(context, hardwareManager)) {
+            return
+        }
+        runCatching {
+            hideSystemBarsForWindow(window)
+        }
+    }
+
+    /**
      * Applies Device Owner policies with each DPM call isolated so one unsupported OEM restriction
      * never blocks LockTask whitelisting, Home pinning, or permission grants.
      * Should be called from a background thread ([kioskExecutor] or `goAsync()`).
@@ -360,25 +381,119 @@ object KioskManager {
         deviceOwnerPolicyApplied = isLockTaskPermitted(context)
     }
 
-    fun pauseKioskForAdmin(activity: Activity, hardwareManager: DeviceHardwareManager) {
+    fun pauseKioskForAdmin(
+        activity: Activity,
+        hardwareManager: DeviceHardwareManager,
+        onUnlocked: (() -> Unit)? = null
+    ) {
+        unlockAdminAndRun(
+            activity = activity,
+            hardwareManager = hardwareManager,
+            clearPersistentHome = false,
+            onUnlocked = onUnlocked
+        )
+    }
+
+    fun openAndroidSettings(
+        activity: Activity,
+        hardwareManager: DeviceHardwareManager,
+        onFailure: (() -> Unit)? = null
+    ) {
+        val appContext = activity.applicationContext
+        val activityRef = WeakReference(activity)
+        pauseKioskForAdmin(activity, hardwareManager) {
+            val targetActivity = activityRef.get()
+            if (targetActivity != null) {
+                runCatching { targetActivity.stopLockTask() }
+            }
+            Log.i(TAG, "Opening Android Settings (lockTaskActive=${isLockTaskActive(appContext)})")
+            val launchContext = targetActivity ?: appContext
+            val primaryIntent = Intent(Settings.ACTION_SETTINGS).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            )
+            val launched = runCatching {
+                launchContext.startActivity(primaryIntent)
+            }.onFailure { error ->
+                Log.w(TAG, "Primary Settings intent failed (${error.javaClass.simpleName}): ${error.message}", error)
+            }.isSuccess
+            if (!launched) {
+                val fallbackIntent = appContext.packageManager
+                    .getLaunchIntentForPackage("com.android.settings")
+                    ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val fallbackLaunched = fallbackIntent != null && runCatching {
+                    launchContext.startActivity(fallbackIntent)
+                }.onFailure { error ->
+                    Log.w(TAG, "Fallback Settings launch failed (${error.javaClass.simpleName}): ${error.message}", error)
+                }.isSuccess
+                if (!fallbackLaunched) {
+                    onFailure?.invoke()
+                }
+            }
+        }
+    }
+
+    fun releasePersistentHomeAndExit(activity: Activity, hardwareManager: DeviceHardwareManager) {
+        val appContext = activity.applicationContext
+        val activityRef = WeakReference(activity)
+        unlockAdminAndRun(
+            activity = activity,
+            hardwareManager = hardwareManager,
+            clearPersistentHome = true
+        ) {
+            val targetActivity = activityRef.get()
+            if (targetActivity != null) {
+                runCatching { targetActivity.stopLockTask() }
+            }
+            val launchContext = targetActivity ?: appContext
+            val targetIntent = if (isDefaultHomeLauncher(appContext)) {
+                Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            } else {
+                Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            val launched = runCatching {
+                launchContext.startActivity(targetIntent)
+            }.isSuccess
+            if (!launched) {
+                runCatching {
+                    launchContext.startActivity(
+                        Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }
+        }
+    }
+
+    private fun unlockAdminAndRun(
+        activity: Activity,
+        hardwareManager: DeviceHardwareManager,
+        clearPersistentHome: Boolean,
+        onUnlocked: (() -> Unit)?
+    ) {
         adminBypassActive = true
         deviceOwnerPolicyApplied = false
         oemKioskLocked = false
         runCatching {
-            if (isLockTaskActive(activity)) {
-                activity.stopLockTask()
-            }
+            activity.stopLockTask()
         }.onFailure { error ->
-            Log.w(TAG, "Failed to stop LockTask (${error.javaClass.simpleName}): ${error.message}", error)
+            Log.w(TAG, "stopLockTask skipped/failed (${error.javaClass.simpleName}): ${error.message}")
         }
 
         showSystemBars(activity)
         val appContext = activity.applicationContext
         val deviceOwner = isDeviceOwner(appContext)
+        val activityRef = WeakReference(activity)
         runBackground {
             if (deviceOwner) {
                 val dpm = appContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
                 val admin = BodyCamDeviceAdminReceiver.getComponentName(appContext)
+                runCatching {
+                    dpm?.setLockTaskPackages(admin, emptyArray())
+                }.onFailure { error ->
+                    Log.w(TAG, "Failed to clear LockTask packages (${error.javaClass.simpleName}): ${error.message}", error)
+                }
                 runCatching {
                     dpm?.setStatusBarDisabled(admin, false)
                 }.onFailure { error ->
@@ -389,36 +504,23 @@ object KioskManager {
                 }.onFailure { error ->
                     Log.w(TAG, "Failed to re-enable keyguard (${error.javaClass.simpleName}): ${error.message}", error)
                 }
+                if (clearPersistentHome) {
+                    runCatching {
+                        dpm?.clearPackagePersistentPreferredActivities(admin, appContext.packageName)
+                    }.onFailure { error ->
+                        Log.w(TAG, "Failed to clear persistent Home (${error.javaClass.simpleName}): ${error.message}", error)
+                    }
+                }
             }
             hardwareManager.setKioskMode(false)
-        }
-    }
 
-    fun releasePersistentHomeAndExit(activity: Activity, hardwareManager: DeviceHardwareManager) {
-        pauseKioskForAdmin(activity, hardwareManager)
-        if (isDeviceOwner(activity)) {
-            val dpm = activity.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
-            val admin = BodyCamDeviceAdminReceiver.getComponentName(activity)
-            runCatching {
-                dpm?.clearPackagePersistentPreferredActivities(admin, activity.packageName)
-            }.onFailure { error ->
-                Log.w(TAG, "Failed to clear persistent Home (${error.javaClass.simpleName}): ${error.message}", error)
-            }
-        }
-        val targetIntent = if (isDefaultHomeLauncher(activity)) {
-            Intent(Settings.ACTION_HOME_SETTINGS)
-        } else {
-            Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_HOME)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        }
-        val launched = runCatching {
-            activity.startActivity(targetIntent)
-        }.isSuccess
-        if (!launched) {
-            runCatching {
-                activity.startActivity(Intent(Settings.ACTION_SETTINGS))
+            if (onUnlocked != null) {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    val targetActivity = activityRef.get()
+                    if (targetActivity == null || (!targetActivity.isFinishing && !targetActivity.isDestroyed)) {
+                        onUnlocked()
+                    }
+                }, 150L)
             }
         }
     }
@@ -469,10 +571,14 @@ object KioskManager {
 
     private fun hideSystemBars(activity: Activity) {
         val window = activity.window ?: return
+        hideSystemBarsForWindow(window)
+        immersiveBarsHidden = true
+    }
+
+    private fun hideSystemBarsForWindow(window: Window) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
-        immersiveBarsHidden = true
     }
 
     private fun showSystemBars(activity: Activity) {

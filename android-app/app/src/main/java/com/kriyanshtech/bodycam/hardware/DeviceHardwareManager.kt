@@ -235,6 +235,33 @@ class DeviceHardwareManager internal constructor(
     }
 
     /**
+     * Controls tri-color Signal LED indicator on OEM bodycam hardware.
+     */
+    fun setSignalLed(red: Boolean = false, green: Boolean = false, blue: Boolean = false) {
+        if (!client.isClassPresent()) {
+            return
+        }
+        runCatching { client.redLightEnable(red) }
+            .onFailure { logWarn("redLightEnable($red) failed: ${it.message}", it) }
+        runCatching { client.greenLightEnable(green) }
+            .onFailure { logWarn("greenLightEnable($green) failed: ${it.message}", it) }
+        runCatching { client.blueLightEnable(blue) }
+            .onFailure { logWarn("blueLightEnable($blue) failed: ${it.message}", it) }
+    }
+
+    /**
+     * Safely reboots the OEM hardware terminal if supported.
+     */
+    fun rebootDevice(): Boolean {
+        return runCatching {
+            client.rebootDevice()
+        }.getOrElse { error ->
+            recordControlFailure("reboot device", "rebootDevice()", error)
+            false
+        }
+    }
+
+    /**
      * Controls status bar pull-down & notification bar lockdown (kiosk mode).
      * Isolates both calls independently and succeeds if at least one OEM control succeeds.
      * @param enabled true to lock down (disable status drop & notification bar), false to re-enable
@@ -284,7 +311,10 @@ class DeviceHardwareManager internal constructor(
                 "irCutEnable(false)" to { client.irCutEnable(false) },
                 "strobeLightEnable(false)" to { client.strobeLightEnable(false) },
                 "openFlash(false)" to { client.openFlash(false) },
-                "pilotLampOpen(false)" to { client.pilotLampOpen(false) }
+                "pilotLampOpen(false)" to { client.pilotLampOpen(false) },
+                "redLightEnable(false)" to { client.redLightEnable(false) },
+                "greenLightEnable(false)" to { client.greenLightEnable(false) },
+                "blueLightEnable(false)" to { client.blueLightEnable(false) }
             )
             shutdownCalls.forEach { (op, call) ->
                 runCatching { call() }
@@ -317,6 +347,8 @@ class DeviceHardwareManager internal constructor(
             probes["getExternalSDCard"] = probeCall { client.getExternalSDCard() }
             probes["getStatusBarDropEnable"] = probeCall { client.getStatusBarDropEnable() }
             probes["getNotificationBarEnable"] = probeCall { client.getNotificationBarEnable() }
+            probes["getAirplaneModeState"] = probeCall { client.getAirplaneModeState() }
+            probes["getUsbDiskStatus"] = probeCall { client.getUsbDiskStatus() }
         }
         return OemHardwareDiagnostics(
             classPresent = present,

@@ -56,6 +56,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import com.kriyanshtech.bodycam.capture.CameraCapabilityProbe
 import com.kriyanshtech.bodycam.capture.DeviceCameraCapabilities
+import com.kriyanshtech.bodycam.capture.EisPolicyResolver
+import com.kriyanshtech.bodycam.capture.EisResolution
 import com.kriyanshtech.bodycam.capture.LightingScenario
 import com.kriyanshtech.bodycam.capture.LowLightPolicyResolver
 import com.kriyanshtech.bodycam.capture.LowLightResolution
@@ -131,6 +133,9 @@ class LiveCaptureManager(
     private var currentHighQuality = false
     private var lowLightRequested = false
     private var boostRuntimeFailed = false
+    private var eisRequested = true
+    private var oemEisRuntimeFailed = false
+    private var resolvedOemEisKey: CaptureRequest.Key<Int>? = null
     private var oemNightVisionActive = false
     private var externalTorchActive = false
     private var cameraXTorchActive = false
@@ -139,6 +144,8 @@ class LiveCaptureManager(
     private var deviceCapabilities: DeviceCameraCapabilities? = null
     private var activeLowLightResolution: LowLightResolution =
         LowLightPolicyResolver.resolve(lowLightRequested = false, oemNightVisionActive = false, capabilities = null)
+    private var activeEisResolution: EisResolution =
+        EisPolicyResolver.resolve(eisRequested = true, capabilities = null)
     private var currentCameraFacing = CameraFacing.BACK
     private var pendingCameraFacing: CameraFacing? = null
     private var isSwitchingCamera = false
@@ -283,6 +290,8 @@ class LiveCaptureManager(
         }
         boundCamera = null
         boostRuntimeFailed = false
+        oemEisRuntimeFailed = false
+        resolvedOemEisKey = null
         cameraXTorchActive = false
         activeSegmentFilePath = null
         if (torchSource == "camerax") {
@@ -324,6 +333,10 @@ class LiveCaptureManager(
         activeLowLightResolution = LowLightPolicyResolver.resolve(
             lowLightRequested = lowLightRequested,
             oemNightVisionActive = oemNightVisionActive,
+            capabilities = deviceCapabilities
+        )
+        activeEisResolution = EisPolicyResolver.resolve(
+            eisRequested = eisRequested,
             capabilities = deviceCapabilities
         )
     }
@@ -672,8 +685,10 @@ class LiveCaptureManager(
             deviceCapabilities = CameraCapabilityProbe.probeFromCameraInfo(
                 cameraInfo = camera.cameraInfo,
                 cameraFacing = resolvedFacingName,
-                hardwareManager = hardwareManager
+                hardwareManager = hardwareManager,
+                appContext = appContext
             )
+            resolvedOemEisKey = CameraCapabilityProbe.resolveOemEisCaptureKey(appContext, camera.cameraInfo)
             if (cameraXTorchActive) {
                 if (camera.cameraInfo.hasFlashUnit()) {
                     runCatching { camera.cameraControl.enableTorch(true) }
@@ -684,7 +699,8 @@ class LiveCaptureManager(
             }
         }
         boostRuntimeFailed = false
-        applyLowLightSettingsToBoundCamera("camera bind")
+        oemEisRuntimeFailed = false
+        applyCameraControlPolicies("camera bind")
         _state.value = _state.value.copy(
             liveProfileSummary = liveStreamProfile.summary,
             usingFrontCamera = currentCameraFacing == CameraFacing.FRONT,
@@ -697,7 +713,13 @@ class LiveCaptureManager(
     fun setLowLightEnabled(enabled: Boolean) {
         lowLightRequested = enabled
         boostRuntimeFailed = false
-        applyLowLightSettingsToBoundCamera("user toggle")
+        applyCameraControlPolicies("user toggle")
+    }
+
+    fun setEisEnabled(enabled: Boolean) {
+        eisRequested = enabled
+        oemEisRuntimeFailed = false
+        applyCameraControlPolicies("eis toggle")
     }
 
     fun setLightingScenario(scenario: LightingScenario) {
@@ -715,7 +737,7 @@ class LiveCaptureManager(
             torchSource = "none"
         }
         if (nvChanged) {
-            applyLowLightSettingsToBoundCamera("oem ir toggle")
+            applyCameraControlPolicies("oem ir toggle")
         }
     }
 
@@ -743,17 +765,18 @@ class LiveCaptureManager(
     suspend fun refreshStandbyCapabilities(): DeviceCameraCapabilities? {
         val probed = boundCamera?.let { camera ->
             val facingName = if (currentCameraFacing == CameraFacing.FRONT) "FRONT" else "BACK"
-            CameraCapabilityProbe.probeFromCameraInfo(camera.cameraInfo, facingName, hardwareManager)
+            resolvedOemEisKey = CameraCapabilityProbe.resolveOemEisCaptureKey(appContext, camera.cameraInfo)
+            CameraCapabilityProbe.probeFromCameraInfo(camera.cameraInfo, facingName, hardwareManager, appContext)
         } ?: CameraCapabilityProbe.probeStandbyBackCamera(appContext, hardwareManager)
         if (probed != null) {
             deviceCapabilities = probed
-            applyLowLightSettingsToBoundCamera("capability probe")
+            applyCameraControlPolicies("capability probe")
         }
         return probed
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
-    private fun applyLowLightSettingsToBoundCamera(reason: String) {
+    private fun applyCameraControlPolicies(reason: String) {
         val resolution = LowLightPolicyResolver.resolve(
             lowLightRequested = lowLightRequested,
             oemNightVisionActive = oemNightVisionActive,
@@ -761,6 +784,13 @@ class LiveCaptureManager(
             boostRuntimeFailed = boostRuntimeFailed
         )
         activeLowLightResolution = resolution
+
+        val eisResolution = EisPolicyResolver.resolve(
+            eisRequested = eisRequested,
+            capabilities = deviceCapabilities,
+            oemEisRuntimeFailed = oemEisRuntimeFailed
+        )
+        activeEisResolution = eisResolution
 
         val camera = boundCamera
         if (camera != null) {
@@ -772,11 +802,27 @@ class LiveCaptureManager(
             } else {
                 CaptureRequest.CONTROL_AE_MODE_ON
             }
+            val targetStabMode = if (eisResolution.applyStandardVideoStabilization) {
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+            } else {
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            }
+            val oemEisKey = if (eisResolution.applyOemPixsmartKey && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                resolvedOemEisKey ?: CameraCapabilityProbe.resolveOemEisCaptureKey(appContext, camera.cameraInfo)
+                    ?.also { resolvedOemEisKey = it }
+            } else {
+                null
+            }
+            val oemEisValue = if (eisResolution.enabled) 1 else 0
 
             runCatching {
-                val options = CaptureRequestOptions.Builder()
+                val optionsBuilder = CaptureRequestOptions.Builder()
                     .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, targetAeMode)
-                    .build()
+                    .setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, targetStabMode)
+                if (oemEisKey != null) {
+                    optionsBuilder.setCaptureRequestOption(oemEisKey, oemEisValue)
+                }
+                val options = optionsBuilder.build()
                 val future = Camera2CameraControl.from(camera.cameraControl).setCaptureRequestOptions(options)
                 future.addListener(
                     {
@@ -792,27 +838,35 @@ class LiveCaptureManager(
                             ) {
                                 android.util.Log.d(
                                     "LiveCaptureManager",
-                                    "Camera2 AE update cancelled during $reason"
+                                    "Camera2 policy update cancelled during $reason"
                                 )
                                 return@addListener
                             }
                             android.util.Log.w(
                                 "LiveCaptureManager",
-                                "Camera2 AE mode=$targetAeMode failed during $reason: ${cause.message}"
+                                "Camera2 options failed during $reason (ae=$targetAeMode stab=$targetStabMode oemEis=$oemEisValue): ${cause.message}"
                             )
-                            if (resolution.useCamera2LowLightBoost && !boostRuntimeFailed) {
+                            if (oemEisKey != null && !oemEisRuntimeFailed) {
+                                oemEisRuntimeFailed = true
+                                applyCameraControlPolicies("oem eis runtime fallback")
+                            } else if (resolution.useCamera2LowLightBoost && !boostRuntimeFailed) {
                                 boostRuntimeFailed = true
-                                applyLowLightSettingsToBoundCamera("boost runtime fallback")
+                                applyCameraControlPolicies("boost runtime fallback")
                             }
                         }
                     },
                     ContextCompat.getMainExecutor(appContext)
                 )
             }.onFailure { error ->
-                android.util.Log.w("LiveCaptureManager", "Unable to apply Camera2 low-light options: ${error.message}")
+                android.util.Log.w("LiveCaptureManager", "Unable to apply Camera2 options: ${error.message}")
+                if (oemEisKey != null && !oemEisRuntimeFailed) {
+                    oemEisRuntimeFailed = true
+                    applyCameraControlPolicies("oem eis runtime fallback")
+                    return
+                }
                 if (resolution.useCamera2LowLightBoost && !boostRuntimeFailed) {
                     boostRuntimeFailed = true
-                    applyLowLightSettingsToBoundCamera("boost runtime fallback")
+                    applyCameraControlPolicies("boost runtime fallback")
                     return
                 }
             }
@@ -828,7 +882,8 @@ class LiveCaptureManager(
 
         android.util.Log.i(
             "LiveCaptureManager",
-            "Low-light policy applied ($reason): mode=${resolution.effectiveMode.wireValue} strategy=${resolution.strategy.wireValue} ev=${resolution.targetExposureIndex} fallback=${resolution.fallbackReason ?: "none"}"
+            "Camera policies applied ($reason): lowLight=${resolution.effectiveMode.wireValue}/${resolution.strategy.wireValue} " +
+                "ev=${resolution.targetExposureIndex} eis=${eisResolution.enabled}/${eisResolution.strategy.wireValue}"
         )
 
         _state.value = _state.value.copy(
@@ -838,7 +893,9 @@ class LiveCaptureManager(
             lowLightStatusSummary = resolution.statusSummary,
             lowLightFallbackReason = resolution.fallbackReason,
             lightingScenario = lightingScenario,
-            deviceCapabilities = deviceCapabilities
+            deviceCapabilities = deviceCapabilities,
+            eisEnabled = eisRequested,
+            eisStatusSummary = eisResolution.statusSummary
         )
     }
 
@@ -1069,7 +1126,9 @@ class LiveCaptureManager(
             torchSource = torchSource,
             nightVisionActive = oemNightVisionActive,
             photosensitiveLevel = hardwareManager.getPhotosensitiveLevel(),
-            lightingScenario = lightingScenario
+            lightingScenario = lightingScenario,
+            eisEnabled = eisRequested,
+            eisStrategy = activeEisResolution.strategy
         )
         android.util.Log.i(
             "LiveCaptureManager",
@@ -1554,27 +1613,15 @@ class LiveCaptureManager(
     }
 
     private fun configureCamera2Interop(builder: Preview.Builder) {
-        val extender = Camera2Interop.Extender(builder)
-        extender.setCaptureRequestOption(
-            CaptureRequest.CONTROL_AF_MODE,
-            CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
-        )
-        extender.setCaptureRequestOption(
-            CaptureRequest.CONTROL_AE_MODE,
-            CaptureRequest.CONTROL_AE_MODE_ON
-        )
-        extender.setCaptureRequestOption(
-            CaptureRequest.CONTROL_AWB_MODE,
-            CaptureRequest.CONTROL_AWB_MODE_AUTO
-        )
-        extender.setCaptureRequestOption(
-            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
-        )
+        applyCommonCamera2Options(Camera2Interop.Extender(builder))
     }
 
     private fun configureCamera2Interop(builder: ImageAnalysis.Builder) {
-        val extender = Camera2Interop.Extender(builder)
+        applyCommonCamera2Options(Camera2Interop.Extender(builder))
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun applyCommonCamera2Options(extender: Camera2Interop.Extender<*>) {
         extender.setCaptureRequestOption(
             CaptureRequest.CONTROL_AF_MODE,
             CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
@@ -1589,8 +1636,27 @@ class LiveCaptureManager(
         )
         extender.setCaptureRequestOption(
             CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+            if (eisRequested && deviceCapabilities?.standardVideoStabilizationSupported == true) {
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+            } else {
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            }
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            deviceCapabilities?.oemEisKeySupported == true &&
+            !oemEisRuntimeFailed
+        ) {
+            val oemEisKey = resolvedOemEisKey
+                ?: CameraCapabilityProbe.resolveOemEisCaptureKey(appContext, boundCamera?.cameraInfo)
+            if (oemEisKey != null) {
+                runCatching {
+                    extender.setCaptureRequestOption(oemEisKey, if (eisRequested) 1 else 0)
+                }.onFailure { error ->
+                    oemEisRuntimeFailed = true
+                    android.util.Log.w("LiveCaptureManager", "Camera2Interop OEM EIS option rejected: ${error.message}")
+                }
+            }
+        }
     }
 
     private fun registerAdaptiveCallbacksIfNeeded() {
