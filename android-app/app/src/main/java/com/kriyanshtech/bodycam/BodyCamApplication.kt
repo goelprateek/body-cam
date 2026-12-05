@@ -3,15 +3,23 @@ package com.kriyanshtech.bodycam
 import android.app.Application
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.kriyanshtech.bodycam.hardware.BatteryStateStore
 import com.kriyanshtech.bodycam.hardware.DeviceButtonReceiver
 import com.kriyanshtech.bodycam.hardware.HardwareButtonEvent
 import com.kriyanshtech.bodycam.hardware.HardwareEventBus
+import com.kriyanshtech.bodycam.hardware.HardwareKeyWakeReceiver
+import com.kriyanshtech.bodycam.hardware.VideoKeyAction
+import com.kriyanshtech.bodycam.kiosk.KioskManager
 
 class BodyCamApplication : Application() {
 
     private val hardwareButtonReceiver = DeviceButtonReceiver(object : DeviceButtonReceiver.Listener {
-        override fun onVideoKeyPressed(isLongPress: Boolean) {
-            HardwareEventBus.emit(HardwareButtonEvent.VideoKey(isLongPress))
+        override fun onVideoKeyPressed(isLongPress: Boolean, action: VideoKeyAction) {
+            if (!KioskManager.isMainActivityResumed && action != VideoKeyAction.STOP) {
+                HardwareKeyWakeReceiver.launchMainForVideoKey(this@BodyCamApplication, action)
+            } else {
+                HardwareEventBus.emit(HardwareButtonEvent.VideoKey(isLongPress, action))
+            }
         }
 
         override fun onAudioKeyPressed(isLongPress: Boolean) {
@@ -39,6 +47,9 @@ class BodyCamApplication : Application() {
         }
 
         override fun onBatteryPlugChanged(inserted: Boolean) {
+            if (inserted) {
+                BatteryStateStore.refreshFromContext(this@BodyCamApplication)
+            }
             HardwareEventBus.emit(HardwareButtonEvent.BatteryPlugChanged(inserted))
         }
 
@@ -49,6 +60,7 @@ class BodyCamApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        BatteryStateStore.refreshFromContext(this)
         runCatching {
             ContextCompat.registerReceiver(
                 this,

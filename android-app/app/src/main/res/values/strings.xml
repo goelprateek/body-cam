@@ -12,6 +12,10 @@
     <!-- Session Screen -->
     <string name="label_live_stream">Stream Status</string>
     <string name="label_data_sync">Upload &amp; Sync</string>
+    <string name="label_battery_status">Battery Status</string>
+    <string name="section_power_battery">Power &amp; Battery</string>
+    <string name="battery_charging_tag">Charging</string>
+    <string name="battery_removed_tag">No Battery</string>
     <string name="upload_queue_clear">Queue clear</string>
     <string name="action_sync_now">Sync Now</string>
     <string name="action_syncing">Syncing...</string>
@@ -39,6 +43,8 @@
     <string name="setting_high_quality">High Quality Capture (FHD + 24 FPS live)</string>
     <string name="setting_low_light_boost">Low-Light Video Boost</string>
     <string name="low_light_status_default">Low-Light: Standard</string>
+    <string name="setting_eis_anti_shake">EIS Anti-Shake Stabilization</string>
+    <string name="eis_status_default">EIS: Enabled (Standby)</string>
     <string name="lighting_scenario_label">Field Scenario</string>
     <string name="scenario_auto">Auto</string>
     <string name="scenario_day">Day</string>

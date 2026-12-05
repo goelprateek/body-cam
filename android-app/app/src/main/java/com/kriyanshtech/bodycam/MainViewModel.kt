@@ -35,18 +35,22 @@ import retrofit2.HttpException
 import com.kriyanshtech.bodycam.capture.CameraCapabilityProbe
 import com.kriyanshtech.bodycam.capture.DeviceCameraCapabilities
 import com.kriyanshtech.bodycam.capture.LightingScenario
+import com.kriyanshtech.bodycam.hardware.BatteryAlertLevel
+import com.kriyanshtech.bodycam.hardware.BatteryStateStore
+import com.kriyanshtech.bodycam.hardware.BatteryStatus
 import com.kriyanshtech.bodycam.hardware.DeviceHardwareManager
 import com.kriyanshtech.bodycam.hardware.HardwareButtonDebouncer
 import com.kriyanshtech.bodycam.hardware.HardwareButtonEvent
 import com.kriyanshtech.bodycam.hardware.HardwareEventBus
 import com.kriyanshtech.bodycam.hardware.HardwareKeyGroup
 import com.kriyanshtech.bodycam.hardware.OemHardwareDiagnostics
+import com.kriyanshtech.bodycam.hardware.VideoKeyAction
 import com.kriyanshtech.bodycam.kiosk.KioskManager
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     sealed class HardwareUiSignal {
-        data object RequestHardwareRecordToggle : HardwareUiSignal()
+        data class RequestHardwareVideoAction(val action: VideoKeyAction) : HardwareUiSignal()
         data class ShowFeedback(val text: String) : HardwareUiSignal()
     }
 
@@ -60,6 +64,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var isBound = false
     private var stateCollectionJob: Job? = null
     private var lastAppliedSessionActive: Boolean = false
+    private var lastAlertedBatteryLevel: BatteryAlertLevel = BatteryAlertLevel.NORMAL
 
     private val _hardwareUiSignals = MutableSharedFlow<HardwareUiSignal>(extraBufferCapacity = 16)
     val hardwareUiSignals: SharedFlow<HardwareUiSignal> = _hardwareUiSignals.asSharedFlow()
@@ -77,6 +82,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             nightVisionActive = hardwareManager.nightVisionActive.value,
             strobeActive = hardwareManager.strobeActive.value,
             torchActive = hardwareManager.torchActive.value,
+            batteryStatus = BatteryStateStore.state.value,
             syncStatus = if (session.toUser() != null) "Ready to start session" else "Waiting for login"
         )
     )
@@ -98,6 +104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 if (!manager.state.value.isStreaming && !manager.state.value.isCapturing) {
                     manager.setLowLightEnabled(_uiState.value.lowLightRequested)
+                    manager.setEisEnabled(_uiState.value.eisEnabled)
                     manager.setLightingScenario(_uiState.value.lightingScenario)
                 }
                 viewModelScope.launch {
@@ -130,6 +137,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         lowLightStatusSummary = runtime.lowLightStatusSummary,
                         lowLightFallbackReason = runtime.lowLightFallbackReason,
                         lightingScenario = runtime.lightingScenario,
+                        eisEnabled = runtime.eisEnabled,
+                        eisStatusSummary = runtime.eisStatusSummary,
                         deviceCapabilities = runtime.deviceCapabilities ?: _uiState.value.deviceCapabilities,
                         torchActive = effectiveTorchActive,
                         usingFrontCamera = runtime.usingFrontCamera,
@@ -148,9 +157,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val sessionActive = runtime.isStreaming || runtime.isCapturing
                     if (lastAppliedSessionActive != sessionActive) {
                         lastAppliedSessionActive = sessionActive
-                        hardwareManager.setPilotLamp(sessionActive)
-                        if (sessionActive || !KioskManager.isKioskEnforced(getApplication(), hardwareManager)) {
-                            hardwareManager.setKioskMode(sessionActive)
+                        val alertLevel = _uiState.value.batteryStatus.alertLevel
+                        val enforceKiosk = KioskManager.isKioskEnforced(getApplication(), hardwareManager)
+                        viewModelScope.launch(Dispatchers.IO) {
+                            hardwareManager.setPilotLamp(sessionActive)
+                            updateSignalLedState(sessionActive, alertLevel)
+                            if (sessionActive && enforceKiosk) {
+                                hardwareManager.setKioskMode(true)
+                            }
                         }
                     }
 
@@ -201,6 +215,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 handleHardwareEvent(event)
             }
         }
+        viewModelScope.launch {
+            BatteryStateStore.state.collect { battery ->
+                _uiState.value = _uiState.value.copy(batteryStatus = battery)
+                val alert = battery.alertLevel
+                if (alert == BatteryAlertLevel.NORMAL) {
+                    if (lastAlertedBatteryLevel != BatteryAlertLevel.NORMAL) {
+                        lastAlertedBatteryLevel = BatteryAlertLevel.NORMAL
+                        viewModelScope.launch(Dispatchers.IO) {
+                            updateSignalLedState(_uiState.value.isSessionActive, alert)
+                        }
+                    }
+                } else if (alert != lastAlertedBatteryLevel) {
+                    lastAlertedBatteryLevel = alert
+                    when (alert) {
+                        BatteryAlertLevel.CRITICAL -> {
+                            emitFeedback("CRITICAL BATTERY (${battery.levelPercent}%) — charge or swap now!")
+                            viewModelScope.launch(Dispatchers.IO) {
+                                updateSignalLedState(_uiState.value.isSessionActive, alert)
+                            }
+                        }
+                        BatteryAlertLevel.LOW -> {
+                            emitFeedback("Low battery (${battery.levelPercent}%) — prepare charger or spare battery")
+                        }
+                        BatteryAlertLevel.REMOVED -> {
+                            viewModelScope.launch(Dispatchers.IO) {
+                                updateSignalLedState(_uiState.value.isSessionActive, alert)
+                            }
+                        }
+                        BatteryAlertLevel.NORMAL -> Unit
+                    }
+                }
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            updateSignalLedState(_uiState.value.isSessionActive, BatteryStateStore.state.value.alertLevel)
+        }
+    }
+
+    private fun updateSignalLedState(sessionActive: Boolean, alertLevel: BatteryAlertLevel) {
+        when {
+            alertLevel == BatteryAlertLevel.REMOVED || alertLevel == BatteryAlertLevel.CRITICAL -> {
+                hardwareManager.setSignalLed(red = true, green = false, blue = false)
+            }
+            sessionActive -> {
+                hardwareManager.setSignalLed(red = true, green = false, blue = false)
+            }
+            else -> {
+                hardwareManager.setSignalLed(red = false, green = true, blue = false)
+            }
+        }
     }
 
     fun bindPreview(previewView: PreviewView) {
@@ -220,6 +284,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setLowLightMode(enabled: Boolean) {
         _uiState.value = _uiState.value.copy(lowLightRequested = enabled)
         captureService?.captureManager?.setLowLightEnabled(enabled)
+    }
+
+    fun setEisEnabled(enabled: Boolean) {
+        _uiState.value = _uiState.value.copy(eisEnabled = enabled)
+        captureService?.captureManager?.setEisEnabled(enabled)
+    }
+
+    fun toggleEis(): Boolean {
+        val next = !_uiState.value.eisEnabled
+        setEisEnabled(next)
+        return next
+    }
+
+    fun onExternalVideoKeyAction(action: VideoKeyAction) {
+        if (buttonDebouncer.shouldHandle(HardwareKeyGroup.VIDEO)) {
+            handleVideoKeyTrigger(action)
+        }
     }
 
     fun setLightingScenario(scenario: LightingScenario) {
@@ -341,11 +422,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (event) {
             is HardwareButtonEvent.VideoKey -> {
                 if (buttonDebouncer.shouldHandle(HardwareKeyGroup.VIDEO)) {
-                    handleVideoKeyTrigger()
+                    handleVideoKeyTrigger(event.action)
                 }
             }
             is HardwareButtonEvent.AudioKey -> {
-                if (buttonDebouncer.shouldHandle(HardwareKeyGroup.AUDIO) && !toggleNightVision()) {
+                if (event.isLongPress) {
+                    if (buttonDebouncer.shouldHandle(HardwareKeyGroup.EIS)) {
+                        val enabled = toggleEis()
+                        emitFeedback(if (enabled) "EIS Anti-Shake: ON" else "EIS Anti-Shake: OFF")
+                    }
+                } else if (buttonDebouncer.shouldHandle(HardwareKeyGroup.AUDIO) && !toggleNightVision()) {
                     emitFeedback(_uiState.value.message ?: "IR Night Vision failed")
                 }
             }
@@ -383,41 +469,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             is HardwareButtonEvent.PicKey -> {
-                if (buttonDebouncer.shouldHandle(HardwareKeyGroup.PIC)) {
-                    _uiState.value = _uiState.value.copy(message = "Snapshot key pressed")
-                    emitFeedback("Snapshot key pressed")
+                if (buttonDebouncer.shouldHandle(HardwareKeyGroup.EIS)) {
+                    val enabled = toggleEis()
+                    emitFeedback(if (enabled) "EIS Anti-Shake: ON" else "EIS Anti-Shake: OFF")
                 }
             }
             is HardwareButtonEvent.PttKey -> {
                 val pttMsg = if (event.isDown) "PTT active" else "PTT released"
                 Log.d("MainViewModel", "OEM $pttMsg")
-                _uiState.value = _uiState.value.copy(message = pttMsg)
+                emitFeedback(pttMsg)
             }
             is HardwareButtonEvent.BatteryPlugChanged -> {
-                val batteryMsg = if (event.inserted) "Battery inserted" else "Battery removed"
+                val batteryMsg = if (event.inserted) {
+                    "Main battery inserted — power restored"
+                } else {
+                    "WARNING: Main battery removed! Insert battery immediately."
+                }
                 Log.i("MainViewModel", "OEM $batteryMsg")
-                _uiState.value = _uiState.value.copy(message = batteryMsg)
                 emitFeedback(batteryMsg)
+                if (event.inserted && _uiState.value.message?.contains("battery", ignoreCase = true) == true) {
+                    _uiState.value = _uiState.value.copy(message = null)
+                }
+                viewModelScope.launch(Dispatchers.IO) {
+                    updateSignalLedState(_uiState.value.isSessionActive, BatteryStateStore.state.value.alertLevel)
+                }
             }
             HardwareButtonEvent.Shutdown -> {
                 if (_uiState.value.isSessionActive) {
                     stopSession()
                 }
+                viewModelScope.launch(Dispatchers.IO) {
+                    hardwareManager.turnOffAllPeripherals()
+                }
             }
         }
     }
 
-    private fun handleVideoKeyTrigger() {
+    private fun handleVideoKeyTrigger(action: VideoKeyAction = VideoKeyAction.TOGGLE) {
         val state = _uiState.value
+        if (state.actionInFlight) {
+            return
+        }
+        if (action == VideoKeyAction.STOP) {
+            if (state.isSessionActive) {
+                stopSession()
+            }
+            return
+        }
         if (state.isSessionActive) {
-            stopSession()
+            if (action == VideoKeyAction.TOGGLE) {
+                stopSession()
+            } else {
+                emitFeedback("Camera recording is already active")
+            }
             return
         }
         if (state.user != null && state.referenceNumber.isNotBlank() && hasCapturePermissions()) {
             startSession()
             return
         }
-        _hardwareUiSignals.tryEmit(HardwareUiSignal.RequestHardwareRecordToggle)
+        _hardwareUiSignals.tryEmit(HardwareUiSignal.RequestHardwareVideoAction(action))
     }
 
     private fun hasCapturePermissions(): Boolean {
@@ -439,9 +550,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         return when (keyCode) {
             KeyEvent.KEYCODE_CAMERA,
+            KeyEvent.KEYCODE_MEDIA_RECORD,
             KeyEvent.KEYCODE_BUTTON_1 -> {
                 if (buttonDebouncer.shouldHandle(HardwareKeyGroup.VIDEO)) {
-                    handleVideoKeyTrigger()
+                    handleVideoKeyTrigger(VideoKeyAction.TOGGLE)
+                }
+                true
+            }
+            KeyEvent.KEYCODE_F4,
+            KeyEvent.KEYCODE_BUTTON_5 -> {
+                if (buttonDebouncer.shouldHandle(HardwareKeyGroup.EIS)) {
+                    val enabled = toggleEis()
+                    emitFeedback(if (enabled) "EIS Anti-Shake: ON" else "EIS Anti-Shake: OFF")
                 }
                 true
             }

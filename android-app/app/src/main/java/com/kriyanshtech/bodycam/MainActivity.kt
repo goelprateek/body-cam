@@ -42,7 +42,12 @@ import com.kriyanshtech.bodycam.capture.LightingScenario
 import com.kriyanshtech.bodycam.databinding.ActivityMainBinding
 import com.kriyanshtech.bodycam.databinding.SheetAppSettingsBinding
 import com.kriyanshtech.bodycam.databinding.SheetCameraSettingsBinding
+import com.kriyanshtech.bodycam.hardware.BatteryAlertLevel
+import com.kriyanshtech.bodycam.hardware.BatteryStateStore
+import com.kriyanshtech.bodycam.hardware.BatteryStatus
 import com.kriyanshtech.bodycam.hardware.DeviceHardwareManager
+import com.kriyanshtech.bodycam.hardware.HardwareKeyWakeReceiver
+import com.kriyanshtech.bodycam.hardware.VideoKeyAction
 import com.kriyanshtech.bodycam.kiosk.KioskManager
 import com.kriyanshtech.bodycam.kiosk.SecretTapDetector
 import kotlinx.coroutines.Job
@@ -81,8 +86,11 @@ class MainActivity : ComponentActivity() {
     private var appSettingsDialog: BottomSheetDialog? = null
     private var appSettingsBinding: SheetAppSettingsBinding? = null
     private var adminTapToast: Toast? = null
+    private var pendingHardwareVideoAction: VideoKeyAction? = null
     private var isUpdatingCameraSheetUi = false
     private var lastAppliedLightBarsState: Boolean? = null
+    private var lastRenderedSessionActive: Boolean = false
+    private var lastRenderedBatteryAlert: BatteryAlertLevel = BatteryAlertLevel.NORMAL
     private val kioskExitTapDetector = SecretTapDetector(
         requiredTaps = 7,
         clockMs = SystemClock::elapsedRealtime
@@ -90,6 +98,20 @@ class MainActivity : ComponentActivity() {
     private val blinkAnimation by lazy {
         AlphaAnimation(1f, 0f).apply {
             duration = 500
+            repeatMode = Animation.REVERSE
+            repeatCount = Animation.INFINITE
+        }
+    }
+    private val batteryBlinkAnimation by lazy {
+        AlphaAnimation(1f, 0.35f).apply {
+            duration = 550
+            repeatMode = Animation.REVERSE
+            repeatCount = Animation.INFINITE
+        }
+    }
+    private val loginBatteryBlinkAnimation by lazy {
+        AlphaAnimation(1f, 0.35f).apply {
+            duration = 550
             repeatMode = Animation.REVERSE
             repeatCount = Animation.INFINITE
         }
@@ -158,6 +180,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         KioskManager.isMainActivityResumed = true
+        BatteryStateStore.refreshFromContext(this)
         KioskManager.applyKioskOnResume(this, DeviceHardwareManager.getInstance(this)) {
             if (!isFinishing && !isDestroyed) {
                 requestNeededPermissions()
@@ -184,6 +207,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        adminTapToast?.cancel()
+        adminTapToast = null
+        binding.blinkingDot.clearAnimation()
+        binding.batteryStatusPill.clearAnimation()
+        binding.loginBatteryPill.clearAnimation()
         baselineDialog?.dismiss()
         baselineDialog = null
         kioskAdminDialog?.dismiss()
@@ -221,6 +249,14 @@ class MainActivity : ComponentActivity() {
                 ContextCompat.RECEIVER_EXPORTED
             )
         }
+        pendingHardwareVideoAction?.let { action ->
+            pendingHardwareVideoAction = null
+            binding.root.post {
+                if (!isFinishing && !isDestroyed) {
+                    viewModel.onExternalVideoKeyAction(action)
+                }
+            }
+        }
     }
 
     override fun onStop() {
@@ -228,40 +264,72 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    private fun handleHardwareRecordTrigger() {
+    private fun handleHardwareRecordTrigger(action: VideoKeyAction = VideoKeyAction.TOGGLE) {
         val state = viewModel.uiState.value
+        if (state.actionInFlight) {
+            return
+        }
+        if (action == VideoKeyAction.STOP) {
+            if (state.isSessionActive) {
+                viewModel.stopSession()
+            }
+            return
+        }
         if (state.isSessionActive) {
-            viewModel.stopSession()
+            if (action == VideoKeyAction.TOGGLE) {
+                viewModel.stopSession()
+            } else {
+                Toast.makeText(this, "Camera recording is already active", Toast.LENGTH_SHORT).show()
+            }
             return
         }
 
-        // Strict Check 1: User MUST be authenticated/logged in
+        // Strict Check 1: User MUST be authenticated/logged in (keep camera standby until signed in)
         if (state.user == null) {
             dismissSettingsSheets()
-            Toast.makeText(this, "Please sign in before starting a recording session", Toast.LENGTH_LONG).show()
-            binding.usernameInput.requestFocus()
+            Toast.makeText(this, "Sign in required before opening camera", Toast.LENGTH_LONG).show()
+            val loginTarget = if (binding.usernameInput.text.isNullOrBlank()) {
+                binding.usernameInput
+            } else {
+                binding.passwordInput
+            }
+            showKeyboard(loginTarget)
             return
         }
 
-        // Strict Check 2: Reference number MUST be manually filled by user (no auto-fill)
+        // Strict Check 2: Reference number MUST be manually filled by user before opening camera
         val refNumber = state.referenceNumber.trim()
         if (refNumber.isBlank()) {
             dismissSettingsSheets()
-            Toast.makeText(this, "Reference number is required. Please enter it manually.", Toast.LENGTH_LONG).show()
-            binding.referenceNumberInput.requestFocus()
+            viewModel.updateReferenceNumber("")
+            Toast.makeText(this, "Enter Reference Number to start camera", Toast.LENGTH_LONG).show()
             ensureReferenceFieldVisible(binding.referenceNumberInput)
+            showKeyboard(binding.referenceNumberInput)
             return
         }
 
         if (!hasAllPermissions()) {
+            dismissSettingsSheets()
+            Toast.makeText(this, "Grant camera & microphone permissions to start", Toast.LENGTH_LONG).show()
             requestNeededPermissions()
             return
         }
 
+        dismissSettingsSheets()
+        hideKeyboard()
         viewModel.startSession()
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        val videoAction = HardwareKeyWakeReceiver.parseVideoKeyAction(intent)
+        if (videoAction != null) {
+            intent?.removeExtra(HardwareKeyWakeReceiver.EXTRA_HARDWARE_VIDEO_ACTION)
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                viewModel.onExternalVideoKeyAction(videoAction)
+            } else {
+                pendingHardwareVideoAction = videoAction
+            }
+        }
         val payload = RemoteTriggerReceiver.parsePayload(intent) ?: return
         handleRemoteStart(payload)
     }
@@ -475,6 +543,12 @@ class MainActivity : ComponentActivity() {
             if (!isUpdatingCameraSheetUi && viewModel.uiState.value.lowLightRequested != isChecked) {
                 buttonView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 viewModel.setLowLightMode(isChecked)
+            }
+        }
+        sheetBinding.eisToggle.setOnCheckedChangeListener { buttonView, isChecked ->
+            if (!isUpdatingCameraSheetUi && viewModel.uiState.value.eisEnabled != isChecked) {
+                buttonView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                viewModel.setEisEnabled(isChecked)
             }
         }
         sheetBinding.lightingScenarioGroup.setOnCheckedStateChangeListener { _, checkedIds ->
@@ -705,7 +779,7 @@ class MainActivity : ComponentActivity() {
                 launch {
                     viewModel.hardwareUiSignals.collect { signal ->
                         when (signal) {
-                            MainViewModel.HardwareUiSignal.RequestHardwareRecordToggle -> handleHardwareRecordTrigger()
+                            is MainViewModel.HardwareUiSignal.RequestHardwareVideoAction -> handleHardwareRecordTrigger(signal.action)
                             is MainViewModel.HardwareUiSignal.ShowFeedback -> {
                                 Toast.makeText(this@MainActivity, signal.text, Toast.LENGTH_SHORT).show()
                             }
@@ -734,6 +808,10 @@ class MainActivity : ComponentActivity() {
         binding.sessionSummary.text = state.sessionSummary.ifBlank { "No active session" }
         binding.streamStatus.text = state.streamStatus
         val sessionActive = state.isSessionActive
+        if (!lastRenderedSessionActive && sessionActive) {
+            dismissSettingsSheets()
+        }
+        lastRenderedSessionActive = sessionActive
         val hasLocalPending = state.pendingUploadCount > 0 || state.legacyOrphanUploadCount > 0
         binding.pendingUploadsBadgeDot.visibility = if (hasLocalPending) View.VISIBLE else View.GONE
 
@@ -747,12 +825,17 @@ class MainActivity : ComponentActivity() {
             state.lowLightRequested -> "LOW-LIGHT"
             else -> null
         }
+        val overlayEisPart = if (state.eisEnabled && (sessionActive || state.lowLightRequested || state.nightVisionActive)) {
+            "EIS"
+        } else {
+            null
+        }
         val overlayScenarioPart = if (state.lightingScenario != LightingScenario.UNSET) {
             state.lightingScenario.label.uppercase(Locale.getDefault())
         } else {
             null
         }
-        val overlayLabel = listOfNotNull(overlayModePart, overlayScenarioPart).joinToString(" · ")
+        val overlayLabel = listOfNotNull(overlayModePart, overlayEisPart, overlayScenarioPart).joinToString(" · ")
         if (overlayLabel.isNotBlank()) {
             binding.captureModeOverlayText.text = overlayLabel
             binding.captureModeOverlayPill.visibility = View.VISIBLE
@@ -838,8 +921,98 @@ class MainActivity : ComponentActivity() {
             binding.sessionLayout.visibility = sessionVisibility
         }
 
+        renderBatteryUi(state.batteryStatus)
         renderCameraSettingsSheet(state)
         renderAppSettingsSheet(state)
+    }
+
+    private fun renderBatteryUi(battery: BatteryStatus) {
+        val iconRes = when {
+            battery.alertLevel != BatteryAlertLevel.NORMAL -> R.drawable.ic_battery_alert
+            battery.isCharging -> R.drawable.ic_battery_charging
+            else -> R.drawable.ic_battery_std
+        }
+        val pillBgRes = when (battery.alertLevel) {
+            BatteryAlertLevel.REMOVED,
+            BatteryAlertLevel.CRITICAL -> R.drawable.battery_pill_danger
+            BatteryAlertLevel.LOW -> R.drawable.battery_pill_warning
+            BatteryAlertLevel.NORMAL -> R.drawable.preview_pill_background
+        }
+        val iconTintColor = when {
+            battery.alertLevel != BatteryAlertLevel.NORMAL -> Color.WHITE
+            battery.isCharging -> ContextCompat.getColor(this, R.color.brand_primary)
+            else -> ContextCompat.getColor(this, R.color.brand_primary_soft)
+        }
+
+        // Top HUD Pill
+        binding.batteryStatusText.text = battery.hudLabel
+        binding.batteryStatusIcon.setImageResource(iconRes)
+        binding.batteryStatusIcon.imageTintList = ColorStateList.valueOf(iconTintColor)
+        binding.batteryStatusPill.setBackgroundResource(pillBgRes)
+
+        // Login Screen Pill
+        binding.loginBatteryText.text = if (battery.isCharging && !battery.batteryRemoved) {
+            "${battery.hudLabel} ⚡"
+        } else {
+            battery.hudLabel
+        }
+        binding.loginBatteryIcon.setImageResource(iconRes)
+        binding.loginBatteryIcon.imageTintList = ColorStateList.valueOf(iconTintColor)
+        binding.loginBatteryPill.setBackgroundResource(pillBgRes)
+
+        val warningText = battery.warningBannerText
+        if (warningText != null) {
+            binding.batteryWarningBanner.visibility = View.VISIBLE
+            binding.batteryWarningText.text = warningText
+            binding.loginBatteryWarningBanner.visibility = View.VISIBLE
+            binding.loginBatteryWarningText.text = warningText
+
+            if (battery.alertLevel == BatteryAlertLevel.CRITICAL || battery.alertLevel == BatteryAlertLevel.REMOVED) {
+                binding.batteryWarningBanner.setBackgroundResource(R.drawable.battery_pill_danger)
+                binding.loginBatteryWarningBanner.setBackgroundResource(R.drawable.banner_error_background)
+                binding.loginBatteryWarningText.setTextColor(ContextCompat.getColor(this, R.color.danger_text))
+                binding.loginBatteryWarningIcon.imageTintList =
+                    ColorStateList.valueOf(ContextCompat.getColor(this, R.color.danger_text))
+                if (binding.batteryStatusPill.animation == null) {
+                    binding.batteryStatusPill.startAnimation(batteryBlinkAnimation)
+                }
+                if (binding.loginBatteryPill.animation == null) {
+                    binding.loginBatteryPill.startAnimation(loginBatteryBlinkAnimation)
+                }
+            } else {
+                binding.batteryWarningBanner.setBackgroundResource(R.drawable.battery_pill_warning)
+                binding.loginBatteryWarningBanner.setBackgroundResource(R.drawable.banner_warning_background)
+                binding.loginBatteryWarningText.setTextColor(ContextCompat.getColor(this, R.color.warning_text))
+                binding.loginBatteryWarningIcon.imageTintList =
+                    ColorStateList.valueOf(ContextCompat.getColor(this, R.color.warning_text))
+                if (binding.batteryStatusPill.animation != null) {
+                    binding.batteryStatusPill.clearAnimation()
+                }
+                if (binding.loginBatteryPill.animation != null) {
+                    binding.loginBatteryPill.clearAnimation()
+                }
+            }
+        } else {
+            binding.batteryWarningBanner.visibility = View.GONE
+            binding.loginBatteryWarningBanner.visibility = View.GONE
+            if (binding.batteryStatusPill.animation != null) {
+                binding.batteryStatusPill.clearAnimation()
+            }
+            if (binding.loginBatteryPill.animation != null) {
+                binding.loginBatteryPill.clearAnimation()
+            }
+        }
+
+        if (battery.alertLevel != lastRenderedBatteryAlert) {
+            val enteredUrgent = (battery.alertLevel == BatteryAlertLevel.CRITICAL ||
+                battery.alertLevel == BatteryAlertLevel.REMOVED) &&
+                lastRenderedBatteryAlert != BatteryAlertLevel.CRITICAL &&
+                lastRenderedBatteryAlert != BatteryAlertLevel.REMOVED
+            lastRenderedBatteryAlert = battery.alertLevel
+            if (enteredUrgent) {
+                binding.root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            }
+        }
     }
 
     private fun renderCameraSettingsSheet(state: MainUiState) {
@@ -860,6 +1033,13 @@ class MainActivity : ComponentActivity() {
             sheetBinding.lowLightToggle.apply {
                 if (isChecked != state.lowLightRequested) {
                     isChecked = state.lowLightRequested
+                }
+                isEnabled = !state.actionInFlight
+            }
+
+            sheetBinding.eisToggle.apply {
+                if (isChecked != state.eisEnabled) {
+                    isChecked = state.eisEnabled
                 }
                 isEnabled = !state.actionInFlight
             }
@@ -892,6 +1072,14 @@ class MainActivity : ComponentActivity() {
             else -> R.color.text_secondary
         }
         sheetBinding.lowLightStatusText.setTextColor(ContextCompat.getColor(this, lowLightColorRes))
+
+        sheetBinding.eisStatusText.text = state.eisStatusSummary
+        val eisColorRes = when {
+            state.eisStatusSummary.contains("Unsupported", ignoreCase = true) -> R.color.warning_text
+            state.eisEnabled -> R.color.banner_text
+            else -> R.color.text_secondary
+        }
+        sheetBinding.eisStatusText.setTextColor(ContextCompat.getColor(this, eisColorRes))
 
         sheetBinding.cameraSwitchSection.visibility =
             if (sessionActive && state.canFlipCamera) View.VISIBLE else View.GONE
@@ -971,6 +1159,24 @@ class MainActivity : ComponentActivity() {
                 else -> R.string.kiosk_status_standard
             }
         )
+
+        val battery = state.batteryStatus
+        sheetBinding.batteryDetailStatus.text = battery.detailsSummary
+        when (battery.alertLevel) {
+            BatteryAlertLevel.REMOVED,
+            BatteryAlertLevel.CRITICAL -> {
+                sheetBinding.batteryDetailStatus.setBackgroundResource(R.drawable.banner_error_background)
+                sheetBinding.batteryDetailStatus.setTextColor(ContextCompat.getColor(this, R.color.danger_text))
+            }
+            BatteryAlertLevel.LOW -> {
+                sheetBinding.batteryDetailStatus.setBackgroundResource(R.drawable.banner_warning_background)
+                sheetBinding.batteryDetailStatus.setTextColor(ContextCompat.getColor(this, R.color.warning_text))
+            }
+            BatteryAlertLevel.NORMAL -> {
+                sheetBinding.batteryDetailStatus.setBackgroundResource(R.drawable.banner_background)
+                sheetBinding.batteryDetailStatus.setTextColor(ContextCompat.getColor(this, R.color.banner_text))
+            }
+        }
     }
 
     private fun updateSystemBarAppearance(useLightBars: Boolean) {
@@ -1070,6 +1276,15 @@ class MainActivity : ComponentActivity() {
         val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
         val target = currentFocus ?: binding.root
         imm?.hideSoftInputFromWindow(target.windowToken, 0)
+    }
+
+    private fun showKeyboard(target: View) {
+        target.post {
+            target.requestFocus()
+            WindowCompat.getInsetsController(window, target).show(WindowInsetsCompat.Type.ime())
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(target, 0)
+        }
     }
 
     private fun ensureReferenceFieldVisible(target: View) {

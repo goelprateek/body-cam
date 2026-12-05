@@ -27,6 +27,12 @@ interface Mcs8PolicyClient {
     fun setStatusBarDropEnable(enable: Boolean)
     fun getNotificationBarEnable(): Boolean
     fun setNotificationBarEnable(enable: Boolean)
+    fun getAirplaneModeState(): Boolean
+    fun openAirplaneMode(open: Boolean)
+    fun getUsbDiskStatus(): Boolean
+    fun openUsbDisk(open: Boolean)
+    fun rebootDevice(): Boolean
+    fun shutdownDevice(): Boolean
 }
 
 /**
@@ -53,6 +59,12 @@ internal object Mcs8PolicyDirectBridge {
     fun setStatusBarDropEnable(enable: Boolean) = PolicyManager.setStatusBarDropEnable(enable)
     fun getNotificationBarEnable(): Boolean = PolicyManager.getNotificationBarEnable()
     fun setNotificationBarEnable(enable: Boolean) = PolicyManager.setNotificationBarEnable(enable)
+    fun getAirplaneModeState(): Boolean = PolicyManager.getAirplaneModeState()
+    fun openAirplaneMode(open: Boolean) = PolicyManager.openAirplaneMode(open)
+    fun getUsbDiskStatus(): Boolean = PolicyManager.getUsbDiskStatus()
+    fun openUsbDisk(open: Boolean) = PolicyManager.openUsbDisk(open)
+    fun rebootDevice(): Boolean = PolicyManager.rebootDevice()
+    fun shutdownDevice(): Boolean = PolicyManager.shutdownDevice()
 }
 
 object SystemMcs8PolicyClient : Mcs8PolicyClient {
@@ -269,5 +281,51 @@ object SystemMcs8PolicyClient : Mcs8PolicyClient {
         paramTypes = arrayOf(Boolean::class.javaPrimitiveType!!),
         args = arrayOf(enable),
         directCall = { Mcs8PolicyDirectBridge.setNotificationBarEnable(enable) }
+    )
+
+    override fun getAirplaneModeState(): Boolean = invokeWithFallback(
+        methodName = "getAirplaneModeState",
+        paramTypes = emptyArray(),
+        args = emptyArray(),
+        directCall = { Mcs8PolicyDirectBridge.getAirplaneModeState() },
+        convert = { it as? Boolean ?: false }
+    )
+
+    override fun openAirplaneMode(open: Boolean) = invokeVoidWithFallback(
+        methodName = "openAirplaneMode",
+        paramTypes = arrayOf(Boolean::class.javaPrimitiveType!!),
+        args = arrayOf(open),
+        directCall = { Mcs8PolicyDirectBridge.openAirplaneMode(open) }
+    )
+
+    override fun getUsbDiskStatus(): Boolean = invokeWithFallback(
+        methodName = "getUsbDiskStatus",
+        paramTypes = emptyArray(),
+        args = emptyArray(),
+        directCall = { Mcs8PolicyDirectBridge.getUsbDiskStatus() },
+        convert = { it as? Boolean ?: false }
+    )
+
+    override fun openUsbDisk(open: Boolean) = invokeVoidWithFallback(
+        methodName = "openUsbDisk",
+        paramTypes = arrayOf(Boolean::class.javaPrimitiveType!!),
+        args = arrayOf(open),
+        directCall = { Mcs8PolicyDirectBridge.openUsbDisk(open) }
+    )
+
+    override fun rebootDevice(): Boolean = invokeWithFallback(
+        methodName = "rebootDevice",
+        paramTypes = emptyArray(),
+        args = emptyArray(),
+        directCall = { Mcs8PolicyDirectBridge.rebootDevice() },
+        convert = { it as? Boolean ?: false }
+    )
+
+    override fun shutdownDevice(): Boolean = invokeWithFallback(
+        methodName = "shutdownDevice",
+        paramTypes = emptyArray(),
+        args = emptyArray(),
+        directCall = { Mcs8PolicyDirectBridge.shutdownDevice() },
+        convert = { it as? Boolean ?: false }
     )
 }

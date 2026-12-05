@@ -15,7 +15,9 @@ class LowLightPolicyResolverTest {
         exposureMaxIndex: Int = 6,
         hasFlashUnit: Boolean = true,
         oemAvailable: Boolean = false,
-        oemIrCapable: Boolean = false
+        oemIrCapable: Boolean = false,
+        oemEisKeySupported: Boolean = false,
+        standardVideoStabilizationSupported: Boolean = false
     ) = DeviceCameraCapabilities(
         manufacturer = "TestOEM",
         model = "BodyCam-X1",
@@ -42,7 +44,9 @@ class LowLightPolicyResolverTest {
             exposureMaxIndex = exposureMaxIndex,
             hasFlashUnit = hasFlashUnit,
             oemIrCapable = oemIrCapable
-        )
+        ),
+        oemEisKeySupported = oemEisKeySupported,
+        standardVideoStabilizationSupported = standardVideoStabilizationSupported
     )
 
     @Test
@@ -151,7 +155,9 @@ class LowLightPolicyResolverTest {
             torchSource = "camerax",
             nightVisionActive = false,
             photosensitiveLevel = 18,
-            lightingScenario = LightingScenario.NIGHT
+            lightingScenario = LightingScenario.NIGHT,
+            eisEnabled = true,
+            eisStrategy = EisStrategy.OEM_PIXSMART
         )
 
         val parsed = LowLightPolicyResolver.parseCaptureTelemetryJson(json)
@@ -161,6 +167,8 @@ class LowLightPolicyResolverTest {
         assertEquals(true, parsed["torchActive"])
         assertEquals("camerax", parsed["torchSource"])
         assertEquals("night", parsed["lightingScenario"])
+        assertEquals(true, parsed["eisEnabled"])
+        assertEquals("oem_pixsmart", parsed["eisStrategy"])
         assertTrue(parsed["deviceBaseline"] is Map<*, *>)
 
         val baseline = parsed["deviceBaseline"] as Map<*, *>
@@ -193,12 +201,59 @@ class LowLightPolicyResolverTest {
 
     @Test
     fun baselineReportTextIncludesDeviceCameraAndStrategyDetails() {
-        val report = sampleCapabilities(lowLightBoostSupported = false, exposureMaxIndex = 6)
-            .toBaselineReportText()
+        val report = sampleCapabilities(
+            lowLightBoostSupported = false,
+            exposureMaxIndex = 6,
+            oemEisKeySupported = true,
+            standardVideoStabilizationSupported = true
+        ).toBaselineReportText()
 
         assertTrue(report.contains("TestOEM BodyCam-X1"))
         assertTrue(report.contains("API 35"))
         assertTrue(report.contains("Camera2 Level: FULL"))
+        assertTrue(report.contains("OEM PixSmart EIS Key: Supported"))
+        assertTrue(report.contains("Standard Video Stabilization: Supported"))
         assertTrue(report.contains("Preferred Low-Light Strategy: Exposure Boost"))
+    }
+
+    @Test
+    fun eisPolicyResolverSelectsOemPixsmartStandardFallbackAndExplicitOff() {
+        val oemCaps = sampleCapabilities(
+            oemAvailable = true,
+            oemEisKeySupported = true,
+            standardVideoStabilizationSupported = true
+        )
+        val oemOn = EisPolicyResolver.resolve(eisRequested = true, capabilities = oemCaps)
+        assertTrue(oemOn.enabled)
+        assertEquals(EisStrategy.OEM_PIXSMART, oemOn.strategy)
+        assertTrue(oemOn.applyOemPixsmartKey)
+        assertTrue(oemOn.applyStandardVideoStabilization)
+
+        val runtimeFallback = EisPolicyResolver.resolve(
+            eisRequested = true,
+            capabilities = oemCaps,
+            oemEisRuntimeFailed = true
+        )
+        assertTrue(runtimeFallback.enabled)
+        assertEquals(EisStrategy.CAMERA2_STANDARD, runtimeFallback.strategy)
+        assertFalse(runtimeFallback.applyOemPixsmartKey)
+        assertTrue(runtimeFallback.applyStandardVideoStabilization)
+
+        val oemOff = EisPolicyResolver.resolve(eisRequested = false, capabilities = oemCaps)
+        assertFalse(oemOff.enabled)
+        assertEquals(EisStrategy.NONE, oemOff.strategy)
+        assertTrue(oemOff.applyOemPixsmartKey)
+        assertFalse(oemOff.applyStandardVideoStabilization)
+
+        val unsupportedCaps = sampleCapabilities(
+            oemAvailable = false,
+            oemEisKeySupported = false,
+            standardVideoStabilizationSupported = false
+        )
+        val unsupported = EisPolicyResolver.resolve(eisRequested = true, capabilities = unsupportedCaps)
+        assertEquals(EisStrategy.NONE, unsupported.strategy)
+        assertFalse(unsupported.applyOemPixsmartKey)
+        assertFalse(unsupported.applyStandardVideoStabilization)
+        assertTrue(unsupported.statusSummary.contains("Unsupported"))
     }
 }

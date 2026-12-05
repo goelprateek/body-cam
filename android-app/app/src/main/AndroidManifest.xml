@@ -77,6 +77,17 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".hardware.HardwareKeyWakeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PRESS_VIDEO_KEY" />
+                <action android:name="android.intent.action.LONG_PRESS_VIDEO_KEY" />
+                <action android:name="android.intent.action.DOWN_VIDEO_KEY" />
+                <action android:name="android.intent.action.UP_VIDEO_KEY" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

@@ -18,7 +18,9 @@ import com.kriyanshtech.bodycam.hardware.DeviceHardwareManager
 import com.kriyanshtech.bodycam.hardware.HardwareButtonEvent
 import com.kriyanshtech.bodycam.hardware.HardwareEventBus
 import com.kriyanshtech.bodycam.kiosk.KioskManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class CaptureService : LifecycleService() {
 
@@ -57,9 +59,12 @@ class CaptureService : LifecycleService() {
                     Log.i("CaptureService", "System shutdown broadcast received; finalizing active capture")
                     stopCaptureGracefully()
                     val hardwareManager = DeviceHardwareManager.getInstance(applicationContext)
-                    hardwareManager.turnOffAllPeripherals()
-                    if (!KioskManager.isKioskEnforced(applicationContext, hardwareManager)) {
-                        hardwareManager.setKioskMode(false)
+                    val isKiosk = KioskManager.isKioskEnforced(applicationContext, hardwareManager)
+                    withContext(Dispatchers.IO) {
+                        hardwareManager.turnOffAllPeripherals()
+                        if (!isKiosk) {
+                            hardwareManager.setKioskMode(false)
+                        }
                     }
                 }
             }

@@ -10,6 +10,12 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import java.util.EnumMap
 
+enum class VideoKeyAction {
+    TOGGLE,
+    START,
+    STOP
+}
+
 enum class HardwareKeyGroup {
     VIDEO,
     AUDIO,
@@ -17,11 +23,15 @@ enum class HardwareKeyGroup {
     FN,
     MARK,
     PIC,
-    TORCH
+    TORCH,
+    EIS
 }
 
 sealed class HardwareButtonEvent {
-    data class VideoKey(val isLongPress: Boolean) : HardwareButtonEvent()
+    data class VideoKey(
+        val isLongPress: Boolean,
+        val action: VideoKeyAction = VideoKeyAction.TOGGLE
+    ) : HardwareButtonEvent()
     data class AudioKey(val isLongPress: Boolean) : HardwareButtonEvent()
     data class SosKey(val isLongPress: Boolean) : HardwareButtonEvent()
     data class FnKey(val isLongPress: Boolean) : HardwareButtonEvent()
@@ -82,7 +92,7 @@ class DeviceButtonReceiver(
 ) : BroadcastReceiver() {
 
     interface Listener {
-        fun onVideoKeyPressed(isLongPress: Boolean)
+        fun onVideoKeyPressed(isLongPress: Boolean, action: VideoKeyAction = VideoKeyAction.TOGGLE)
         fun onAudioKeyPressed(isLongPress: Boolean)
         fun onSosKeyPressed(isLongPress: Boolean)
         fun onFnKeyPressed(isLongPress: Boolean)
@@ -95,19 +105,27 @@ class DeviceButtonReceiver(
 
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
+        if (action == ACTION_BATTERY_CHANGED || action == ACTION_OEM_BATTERY_CHANGED) {
+            BatteryStateStore.updateFromBatteryChangedIntent(intent)
+            return
+        }
+
         Log.d(TAG, "Hardware broadcast received: $action")
         DeviceHardwareManager.getInstance(context).recordHardwareBroadcast(action)
 
         val event = eventForAction(action) ?: return
         when (event) {
-            is HardwareButtonEvent.VideoKey -> listener.onVideoKeyPressed(event.isLongPress)
+            is HardwareButtonEvent.VideoKey -> listener.onVideoKeyPressed(event.isLongPress, event.action)
             is HardwareButtonEvent.AudioKey -> listener.onAudioKeyPressed(event.isLongPress)
             is HardwareButtonEvent.SosKey -> listener.onSosKeyPressed(event.isLongPress)
             is HardwareButtonEvent.FnKey -> listener.onFnKeyPressed(event.isLongPress)
             is HardwareButtonEvent.MarkKey -> listener.onMarkKeyPressed(event.isLongPress)
             is HardwareButtonEvent.PicKey -> listener.onPicKeyPressed(event.isLongPress)
             is HardwareButtonEvent.PttKey -> listener.onPttKeyChanged(event.isDown)
-            is HardwareButtonEvent.BatteryPlugChanged -> listener.onBatteryPlugChanged(event.inserted)
+            is HardwareButtonEvent.BatteryPlugChanged -> {
+                BatteryStateStore.onBatteryPlugBroadcast(event.inserted)
+                listener.onBatteryPlugChanged(event.inserted)
+            }
             HardwareButtonEvent.Shutdown -> listener.onShutdownRequested()
         }
     }
@@ -117,6 +135,8 @@ class DeviceButtonReceiver(
 
         const val ACTION_PRESS_VIDEO_KEY = "android.intent.action.PRESS_VIDEO_KEY"
         const val ACTION_LONG_PRESS_VIDEO_KEY = "android.intent.action.LONG_PRESS_VIDEO_KEY"
+        const val ACTION_DOWN_VIDEO_KEY = "android.intent.action.DOWN_VIDEO_KEY"
+        const val ACTION_UP_VIDEO_KEY = "android.intent.action.UP_VIDEO_KEY"
 
         const val ACTION_PRESS_RECORD_KEY = "android.intent.action.PRESS_RECORD_KEY"
         const val ACTION_LONG_PRESS_RECORD_KEY = "android.intent.action.LONG_PRESS_RECORD_KEY"
@@ -138,11 +158,15 @@ class DeviceButtonReceiver(
 
         const val ACTION_BATTERY_IN = "android.intent.action.BATTERY_IN"
         const val ACTION_BATTERY_OUT = "android.intent.action.BATTERY_OUT"
+        const val ACTION_BATTERY_CHANGED = Intent.ACTION_BATTERY_CHANGED
+        const val ACTION_OEM_BATTERY_CHANGED = "android.intent.ACTION.BATTETY_CHANGED"
         const val ACTION_SHUTDOWN = Intent.ACTION_SHUTDOWN
 
         val ALL_ACTIONS: List<String> = listOf(
             ACTION_PRESS_VIDEO_KEY,
             ACTION_LONG_PRESS_VIDEO_KEY,
+            ACTION_DOWN_VIDEO_KEY,
+            ACTION_UP_VIDEO_KEY,
             ACTION_PRESS_RECORD_KEY,
             ACTION_LONG_PRESS_RECORD_KEY,
             ACTION_PRESS_SOS_KEY,
@@ -157,12 +181,28 @@ class DeviceButtonReceiver(
             ACTION_UP_PTT_KEY,
             ACTION_BATTERY_IN,
             ACTION_BATTERY_OUT,
+            ACTION_BATTERY_CHANGED,
+            ACTION_OEM_BATTERY_CHANGED,
             ACTION_SHUTDOWN
         )
 
         fun eventForAction(action: String): HardwareButtonEvent? = when (action) {
-            ACTION_PRESS_VIDEO_KEY -> HardwareButtonEvent.VideoKey(isLongPress = false)
-            ACTION_LONG_PRESS_VIDEO_KEY -> HardwareButtonEvent.VideoKey(isLongPress = true)
+            ACTION_PRESS_VIDEO_KEY -> HardwareButtonEvent.VideoKey(
+                isLongPress = false,
+                action = VideoKeyAction.TOGGLE
+            )
+            ACTION_LONG_PRESS_VIDEO_KEY -> HardwareButtonEvent.VideoKey(
+                isLongPress = true,
+                action = VideoKeyAction.TOGGLE
+            )
+            ACTION_DOWN_VIDEO_KEY -> HardwareButtonEvent.VideoKey(
+                isLongPress = false,
+                action = VideoKeyAction.START
+            )
+            ACTION_UP_VIDEO_KEY -> HardwareButtonEvent.VideoKey(
+                isLongPress = false,
+                action = VideoKeyAction.STOP
+            )
             ACTION_PRESS_RECORD_KEY -> HardwareButtonEvent.AudioKey(isLongPress = false)
             ACTION_LONG_PRESS_RECORD_KEY -> HardwareButtonEvent.AudioKey(isLongPress = true)
             ACTION_PRESS_SOS_KEY -> HardwareButtonEvent.SosKey(isLongPress = false)

@@ -30,6 +30,8 @@ class HardwareButtonDebouncerTest {
         val expected = listOf(
             "android.intent.action.PRESS_VIDEO_KEY",
             "android.intent.action.LONG_PRESS_VIDEO_KEY",
+            "android.intent.action.DOWN_VIDEO_KEY",
+            "android.intent.action.UP_VIDEO_KEY",
             "android.intent.action.PRESS_RECORD_KEY",
             "android.intent.action.LONG_PRESS_RECORD_KEY",
             "android.intent.action.PRESS_SOS_KEY",
@@ -44,14 +46,28 @@ class HardwareButtonDebouncerTest {
             "android.intent.action.UP_PTT_KEY",
             "android.intent.action.BATTERY_IN",
             "android.intent.action.BATTERY_OUT",
+            Intent.ACTION_BATTERY_CHANGED,
+            "android.intent.ACTION.BATTETY_CHANGED",
             Intent.ACTION_SHUTDOWN
         )
 
-        assertEquals(17, DeviceButtonReceiver.ALL_ACTIONS.size)
+        assertEquals(21, DeviceButtonReceiver.ALL_ACTIONS.size)
         expected.forEach { action ->
             assertTrue("Missing action $action", DeviceButtonReceiver.ALL_ACTIONS.contains(action))
         }
 
+        assertEquals(
+            HardwareButtonEvent.VideoKey(isLongPress = false, action = VideoKeyAction.TOGGLE),
+            DeviceButtonReceiver.eventForAction(DeviceButtonReceiver.ACTION_PRESS_VIDEO_KEY)
+        )
+        assertEquals(
+            HardwareButtonEvent.VideoKey(isLongPress = false, action = VideoKeyAction.START),
+            DeviceButtonReceiver.eventForAction(DeviceButtonReceiver.ACTION_DOWN_VIDEO_KEY)
+        )
+        assertEquals(
+            HardwareButtonEvent.VideoKey(isLongPress = false, action = VideoKeyAction.STOP),
+            DeviceButtonReceiver.eventForAction(DeviceButtonReceiver.ACTION_UP_VIDEO_KEY)
+        )
         assertEquals(
             HardwareButtonEvent.MarkKey(isLongPress = false),
             DeviceButtonReceiver.eventForAction(DeviceButtonReceiver.ACTION_PRESS_MARK_KEY)

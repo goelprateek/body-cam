@@ -28,7 +28,74 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
+                android:gravity="end|center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/loginBatteryPill"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/preview_pill_background"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="5dp">
+
+                    <ImageView
+                        android:id="@+id/loginBatteryIcon"
+                        android:layout_width="15dp"
+                        android:layout_height="15dp"
+                        android:contentDescription="@string/label_battery_status"
+                        android:src="@drawable/ic_battery_std"
+                        app:tint="@color/brand_primary_soft" />
+
+                    <TextView
+                        android:id="@+id/loginBatteryText"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:text="--%"
+                        android:textColor="@color/text_inverse"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/loginBatteryWarningBanner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/banner_warning_background"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="10dp"
+                android:visibility="gone">
+
+                <ImageView
+                    android:id="@+id/loginBatteryWarningIcon"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:contentDescription="@string/label_battery_status"
+                    android:src="@drawable/ic_battery_alert"
+                    app:tint="@color/warning_text" />
+
+                <TextView
+                    android:id="@+id/loginBatteryWarningText"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:textColor="@color/warning_text"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
                 android:background="@drawable/auth_hero_background"
                 android:gravity="center_horizontal"
                 android:orientation="vertical"
@@ -240,11 +307,11 @@
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
+                    android:layout_marginStart="6dp"
                     android:background="@drawable/preview_pill_background"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingHorizontal="10dp"
+                    android:paddingHorizontal="9dp"
                     android:paddingVertical="5dp">
 
                     <View
@@ -257,12 +324,12 @@
                         android:id="@+id/streamStatus"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
+                        android:layout_marginStart="5dp"
                         android:ellipsize="end"
                         android:maxLines="1"
-                        android:maxWidth="140dp"
+                        android:maxWidth="88dp"
                         android:textColor="@color/text_inverse"
-                        android:textSize="12sp"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
@@ -276,11 +343,11 @@
                     android:id="@+id/recordingIndicator"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
+                    android:layout_marginEnd="6dp"
                     android:background="@drawable/preview_pill_background"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingHorizontal="10dp"
+                    android:paddingHorizontal="8dp"
                     android:paddingVertical="5dp"
                     android:visibility="gone">
 
@@ -293,7 +360,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="5dp"
+                        android:layout_marginStart="4dp"
                         android:text="@string/status_live"
                         android:textColor="@color/text_inverse"
                         android:textSize="11sp"
@@ -303,11 +370,42 @@
                         android:id="@+id/recordingTimer"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="5dp"
+                        android:layout_marginStart="4dp"
                         android:fontFamily="monospace"
                         android:text="00:00"
                         android:textColor="@android:color/white"
-                        android:textSize="12sp"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Battery Indicator Pill (Always Visible in Kiosk HUD) -->
+                <LinearLayout
+                    android:id="@+id/batteryStatusPill"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/preview_pill_background"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="5dp">
+
+                    <ImageView
+                        android:id="@+id/batteryStatusIcon"
+                        android:layout_width="14dp"
+                        android:layout_height="14dp"
+                        android:contentDescription="@string/label_battery_status"
+                        android:src="@drawable/ic_battery_std"
+                        app:tint="@color/brand_primary_soft" />
+
+                    <TextView
+                        android:id="@+id/batteryStatusText"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:text="--%"
+                        android:textColor="@color/text_inverse"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
@@ -318,11 +416,11 @@
 
                     <ImageButton
                         android:id="@+id/btnAppSettings"
-                        android:layout_width="42dp"
-                        android:layout_height="42dp"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
                         android:background="@drawable/kiosk_canvas_button_bg"
                         android:contentDescription="@string/action_app_settings"
-                        android:padding="10dp"
+                        android:padding="9dp"
                         android:scaleType="fitCenter"
                         android:src="@drawable/ic_settings"
                         app:tint="@android:color/white" />
@@ -340,7 +438,7 @@
                 </FrameLayout>
             </LinearLayout>
 
-            <!-- Compact Mode Pill (Low-Light / IR / Lighting Scenario) -->
+            <!-- Compact Mode Pill (Low-Light / EIS / IR / Lighting Scenario) -->
             <LinearLayout
                 android:id="@+id/captureModeOverlayPill"
                 android:layout_width="wrap_content"
@@ -359,6 +457,38 @@
                     android:layout_height="wrap_content"
                     android:textColor="@color/brand_primary_soft"
                     android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Dedicated Low / Critical / Removed Battery Warning Banner -->
+            <LinearLayout
+                android:id="@+id/batteryWarningBanner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/battery_pill_warning"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="8dp"
+                android:visibility="gone">
+
+                <ImageView
+                    android:id="@+id/batteryWarningIcon"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:contentDescription="@string/label_battery_status"
+                    android:src="@drawable/ic_battery_alert"
+                    app:tint="@android:color/white" />
+
+                <TextView
+                    android:id="@+id/batteryWarningText"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:textColor="@android:color/white"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
 

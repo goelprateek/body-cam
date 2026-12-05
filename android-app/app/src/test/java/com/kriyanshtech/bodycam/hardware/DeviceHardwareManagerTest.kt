@@ -31,6 +31,10 @@ class DeviceHardwareManagerTest {
         var externalSdPath: String? = "/storage/sdcard1"
         var statusBarDropEnabled: Boolean = true
         var notificationBarEnabled: Boolean = true
+        var airplaneModeEnabled: Boolean = false
+        var usbDiskEnabled: Boolean = false
+        var rebootResult: Boolean = true
+        var shutdownResult: Boolean = true
 
         val calls = mutableListOf<String>()
 
@@ -108,6 +112,30 @@ class DeviceHardwareManagerTest {
             calls.add("setNotificationBarEnable($enable)")
             throwOnNotificationBar?.let { throw it }
             notificationBarEnabled = enable
+        }
+
+        override fun getAirplaneModeState(): Boolean = airplaneModeEnabled
+
+        override fun openAirplaneMode(open: Boolean) {
+            calls.add("openAirplaneMode($open)")
+            airplaneModeEnabled = open
+        }
+
+        override fun getUsbDiskStatus(): Boolean = usbDiskEnabled
+
+        override fun openUsbDisk(open: Boolean) {
+            calls.add("openUsbDisk($open)")
+            usbDiskEnabled = open
+        }
+
+        override fun rebootDevice(): Boolean {
+            calls.add("rebootDevice()")
+            return rebootResult
+        }
+
+        override fun shutdownDevice(): Boolean {
+            calls.add("shutdownDevice()")
+            return shutdownResult
         }
     }
 
@@ -204,6 +232,9 @@ class DeviceHardwareManagerTest {
         assertTrue(client.calls.contains("strobeLightEnable(false)"))
         assertTrue(client.calls.contains("openFlash(false)"))
         assertTrue(client.calls.contains("pilotLampOpen(false)"))
+        assertTrue(client.calls.contains("redLightEnable(false)"))
+        assertTrue(client.calls.contains("greenLightEnable(false)"))
+        assertTrue(client.calls.contains("blueLightEnable(false)"))
         assertFalse(manager.laserActive.value)
         assertFalse(manager.nightVisionActive.value)
         assertFalse(manager.strobeActive.value)
@@ -249,5 +280,17 @@ class DeviceHardwareManagerTest {
         client.throwOnNotificationBar = RuntimeException("notification bar fault")
         assertFalse(manager.setKioskMode(false))
         assertNotNull(manager.lastControlErrorMessage())
+    }
+
+    @Test
+    fun setSignalLedTogglesRedGreenBlueIndependently() {
+        val client = FakeMcs8PolicyClient(classPresent = true)
+        val manager = createManager(client)
+
+        manager.setSignalLed(red = true, green = false, blue = false)
+
+        assertTrue(client.calls.contains("redLightEnable(true)"))
+        assertTrue(client.calls.contains("greenLightEnable(false)"))
+        assertTrue(client.calls.contains("blueLightEnable(false)"))
     }
 }
